@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { type AppLanguage, STRINGS } from "./i18n.js";
 import {
   type AdventureSettings,
   DEFAULT_SETTINGS,
@@ -33,6 +34,7 @@ export function SettingsModal({
   onTestVoice,
 }: SettingsModalProps) {
   const [tab, setTab] = useState<SettingsTab>("speech");
+  const t = STRINGS[settings.language];
 
   useEffect(() => {
     if (!open) return;
@@ -44,6 +46,19 @@ export function SettingsModal({
   }, [open, onClose]);
 
   if (!open) return null;
+
+  const setLanguage = (language: AppLanguage) => {
+    // When switching to Hebrew while on Ollama Phonon (English checkpoint), keep user's choice
+    // or clear explicit English browser voice override so he-IL auto-selects cleanly.
+    onChange({
+      ...settings,
+      language,
+      browserVoices: {
+        narrator: { ...settings.browserVoices.narrator, voiceName: "" },
+        hermit: { ...settings.browserVoices.hermit, voiceName: "" },
+      },
+    });
+  };
 
   const setSpeechEngine = (speechEngine: SpeechEngine) =>
     onChange({ ...settings, speechEngine });
@@ -69,6 +84,20 @@ export function SettingsModal({
 
   const serverOllamaAllowed = config ? config.speech.enabled : true;
 
+  // Sort matching-language browser voices first for convenience
+  const sortedBrowserVoices = [...browserVoices].sort((a, b) => {
+    const aMatch =
+      settings.language === "he"
+        ? /^(he|iw)/i.test(a.lang)
+        : /^en/i.test(a.lang);
+    const bMatch =
+      settings.language === "he"
+        ? /^(he|iw)/i.test(b.lang)
+        : /^en/i.test(b.lang);
+    if (aMatch !== bMatch) return aMatch ? -1 : 1;
+    return a.name.localeCompare(b.name);
+  });
+
   return (
     <div
       aria-labelledby="settings-title"
@@ -85,14 +114,11 @@ export function SettingsModal({
       <div className="modal-panel">
         <header className="modal-header">
           <div>
-            <h2 id="settings-title">Adventure Settings</h2>
-            <p className="subtitle">
-              Manage speech engines, character voices, WebGPU 3D graphics, and
-              runtime info
-            </p>
+            <h2 id="settings-title">{t.settingsTitle}</h2>
+            <p className="subtitle">{t.settingsSubtitle}</p>
           </div>
           <button className="ghost-btn" onClick={onClose} type="button">
-            Close
+            {t.close}
           </button>
         </header>
 
@@ -104,7 +130,7 @@ export function SettingsModal({
             role="tab"
             type="button"
           >
-            Speech & Voices
+            {t.tabSpeech}
           </button>
           <button
             aria-selected={tab === "scene"}
@@ -113,7 +139,7 @@ export function SettingsModal({
             role="tab"
             type="button"
           >
-            3D Scene & UI
+            {t.tabScene}
           </button>
           <button
             aria-selected={tab === "models"}
@@ -122,7 +148,7 @@ export function SettingsModal({
             role="tab"
             type="button"
           >
-            Models (.env)
+            {t.tabModels}
           </button>
         </div>
 
@@ -130,14 +156,35 @@ export function SettingsModal({
           {tab === "speech" ? (
             <div className="settings-stack">
               <div className="setting-group">
-                <div className="setting-label">Speech Engine</div>
+                <div className="setting-label">{t.languageLabel}</div>
+                <div className="segmented">
+                  <button
+                    className={`seg-btn ${settings.language === "en" ? "active" : ""}`}
+                    onClick={() => setLanguage("en")}
+                    type="button"
+                  >
+                    English (LTR)
+                  </button>
+                  <button
+                    className={`seg-btn ${settings.language === "he" ? "active" : ""}`}
+                    onClick={() => setLanguage("he")}
+                    type="button"
+                  >
+                    עברית (RTL)
+                  </button>
+                </div>
+                <p className="setting-note">{t.languageNote}</p>
+              </div>
+
+              <div className="setting-group">
+                <div className="setting-label">{t.speechEngineLabel}</div>
                 <div className="segmented">
                   <button
                     className={`seg-btn ${settings.speechEngine === "ollama" ? "active" : ""}`}
                     onClick={() => setSpeechEngine("ollama")}
                     type="button"
                   >
-                    Ollama Phonon
+                    {t.ollamaPhonon}
                   </button>
                   <button
                     className={`seg-btn ${settings.speechEngine === "browser" ? "active" : ""}`}
@@ -145,20 +192,33 @@ export function SettingsModal({
                     onClick={() => setSpeechEngine("browser")}
                     type="button"
                   >
-                    Web Speech API
+                    {t.webSpeechApi}
                   </button>
                   <button
                     className={`seg-btn ${settings.speechEngine === "off" ? "active" : ""}`}
                     onClick={() => setSpeechEngine("off")}
                     type="button"
                   >
-                    Disabled
+                    {t.disabled}
                   </button>
                 </div>
+                {settings.language === "he" &&
+                settings.speechEngine === "ollama" &&
+                browserSpeechSupported ? (
+                  <div className="hebrew-tip-row">
+                    <p className="setting-note warn">{t.hebrewPhononHint}</p>
+                    <button
+                      className="ghost-btn"
+                      onClick={() => setSpeechEngine("browser")}
+                      type="button"
+                    >
+                      {t.webSpeechApi}
+                    </button>
+                  </div>
+                ) : null}
                 {!serverOllamaAllowed && settings.speechEngine === "ollama" ? (
                   <p className="setting-note warn">
-                    Server has <code>SPEECH_ENABLED=false</code>. Enable
-                    fallback or switch to Web Speech API.
+                    {t.serverSpeechDisabledNote}
                   </p>
                 ) : null}
               </div>
@@ -175,8 +235,8 @@ export function SettingsModal({
                         type="checkbox"
                       />
                       <span>
-                        <strong>Auto-Speak new turns</strong> — Automatically
-                        play character lines and Dungeon Master narration.
+                        <strong>{t.autoSpeakSettingTitle}</strong> —{" "}
+                        {t.autoSpeakSettingDesc}
                       </span>
                     </label>
                     {settings.speechEngine === "ollama" &&
@@ -193,8 +253,8 @@ export function SettingsModal({
                           type="checkbox"
                         />
                         <span>
-                          <strong>Fallback to Web Speech API</strong> — Use
-                          browser voices if Ollama Phonon is unreachable.
+                          <strong>{t.fallbackSettingTitle}</strong> —{" "}
+                          {t.fallbackSettingDesc}
                         </span>
                       </label>
                     ) : null}
@@ -204,24 +264,24 @@ export function SettingsModal({
                     <div className="voice-grid">
                       <div className="voice-card">
                         <div className="voice-card-head">
-                          <strong>Dungeon Master</strong>
+                          <strong>{t.dungeonMaster}</strong>
                           <button
                             className="ghost-btn"
                             onClick={() =>
                               onTestVoice({
                                 id: "settings-test-dm",
                                 speaker: "narrator",
-                                speakerName: "Dungeon Master",
-                                text: "Birch trees lean over damp stones. A quiet cottage waits to the east.",
+                                speakerName: t.dungeonMaster,
+                                text: t.dmSampleLine,
                               })
                             }
                             type="button"
                           >
-                            Test Voice
+                            {t.testVoice}
                           </button>
                         </div>
                         <select
-                          aria-label="Dungeon Master Phonon voice"
+                          aria-label={t.dungeonMaster}
                           onChange={(e) =>
                             onChange({
                               ...settings,
@@ -243,24 +303,24 @@ export function SettingsModal({
 
                       <div className="voice-card">
                         <div className="voice-card-head">
-                          <strong>The Hermit</strong>
+                          <strong>{t.hermit}</strong>
                           <button
                             className="ghost-btn"
                             onClick={() =>
                               onTestVoice({
                                 id: "settings-test-hermit",
                                 speaker: "hermit",
-                                speakerName: "The Hermit",
-                                text: "Forty years by these stones, and travelers still ask the wrong questions.",
+                                speakerName: t.hermit,
+                                text: t.hermitSampleLine,
                               })
                             }
                             type="button"
                           >
-                            Test Voice
+                            {t.testVoice}
                           </button>
                         </div>
                         <select
-                          aria-label="The Hermit Phonon voice"
+                          aria-label={t.hermit}
                           onChange={(e) =>
                             onChange({
                               ...settings,
@@ -289,7 +349,7 @@ export function SettingsModal({
                           <div className="voice-card" key={speaker}>
                             <div className="voice-card-head">
                               <strong>
-                                {isNarrator ? "Dungeon Master" : "The Hermit"}
+                                {isNarrator ? t.dungeonMaster : t.hermit}
                               </strong>
                               <button
                                 className="ghost-btn"
@@ -298,16 +358,16 @@ export function SettingsModal({
                                     id: `settings-browser-${speaker}`,
                                     speaker,
                                     speakerName: isNarrator
-                                      ? "Dungeon Master"
-                                      : "The Hermit",
+                                      ? t.dungeonMaster
+                                      : t.hermit,
                                     text: isNarrator
-                                      ? "Birch trees lean over damp stones. A quiet cottage waits to the east."
-                                      : "Forty years by these stones, and travelers still ask the wrong questions.",
+                                      ? t.dmSampleLine
+                                      : t.hermitSampleLine,
                                   })
                                 }
                                 type="button"
                               >
-                                Test Voice
+                                {t.testVoice}
                               </button>
                             </div>
                             <select
@@ -319,8 +379,8 @@ export function SettingsModal({
                               }
                               value={tuning.voiceName}
                             >
-                              <option value="">Auto (Default English)</option>
-                              {browserVoices.map((v) => (
+                              <option value="">{t.autoBrowserVoice}</option>
+                              {sortedBrowserVoices.map((v) => (
                                 <option
                                   key={`${v.name}-${v.lang}`}
                                   value={v.name}
@@ -331,7 +391,7 @@ export function SettingsModal({
                             </select>
                             <div className="slider-row">
                               <label htmlFor={`rate-${speaker}`}>
-                                Rate ({tuning.rate.toFixed(2)}x)
+                                {t.rateLabel} ({tuning.rate.toFixed(2)}x)
                               </label>
                               <input
                                 id={`rate-${speaker}`}
@@ -349,7 +409,7 @@ export function SettingsModal({
                             </div>
                             <div className="slider-row">
                               <label htmlFor={`pitch-${speaker}`}>
-                                Pitch ({tuning.pitch.toFixed(2)})
+                                {t.pitchLabel} ({tuning.pitch.toFixed(2)})
                               </label>
                               <input
                                 id={`pitch-${speaker}`}
@@ -372,10 +432,7 @@ export function SettingsModal({
                   )}
                 </>
               ) : (
-                <p className="setting-note">
-                  Speech is disabled. All narration and character dialogue will
-                  display as text only.
-                </p>
+                <p className="setting-note">{t.speechDisabledBody}</p>
               )}
             </div>
           ) : null}
@@ -392,8 +449,7 @@ export function SettingsModal({
                     type="checkbox"
                   />
                   <span>
-                    <strong>Render Interactive 3D Scene</strong> — Display the
-                    Three.js WebGPU diorama above the Chronicle.
+                    <strong>{t.render3dTitle}</strong> — {t.render3dDesc}
                   </span>
                 </label>
 
@@ -410,9 +466,7 @@ export function SettingsModal({
                     type="checkbox"
                   />
                   <span>
-                    <strong>Character & Environment Animations</strong> —
-                    Animate the Hermit, Spirit Wisp, swaying birches, fireflies,
-                    potion orbs, and torch flames.
+                    <strong>{t.animationsTitle}</strong> — {t.animationsDesc}
                   </span>
                 </label>
 
@@ -425,50 +479,41 @@ export function SettingsModal({
                     type="checkbox"
                   />
                   <span>
-                    <strong>Show Deterministic Tool Chips</strong> — Display
-                    collapsible world-engine tool results (`look`, `move`,
-                    `take`) in the Chronicle.
+                    <strong>{t.toolChipsTitle}</strong> — {t.toolChipsDesc}
                   </span>
                 </label>
               </div>
 
               <div className="setting-group">
-                <div className="setting-label">3D Graphics Backend</div>
+                <div className="setting-label">{t.graphicsBackendLabel}</div>
                 <div className="segmented">
                   <button
                     className={`seg-btn ${settings.rendererPreference === "auto" ? "active" : ""}`}
                     onClick={() => setRendererPreference("auto")}
                     type="button"
                   >
-                    Auto (WebGPU -&gt; WebGL2)
+                    {t.backendAuto}
                   </button>
                   <button
                     className={`seg-btn ${settings.rendererPreference === "webgl2" ? "active" : ""}`}
                     onClick={() => setRendererPreference("webgl2")}
                     type="button"
                   >
-                    Force WebGL2
+                    {t.backendWebGL2}
                   </button>
                 </div>
-                <p className="setting-note">
-                  Changing the graphics backend re-initializes the Three.js
-                  renderer cleanly in place.
-                </p>
+                <p className="setting-note">{t.backendNote}</p>
               </div>
             </div>
           ) : null}
 
           {tab === "models" ? (
             <div className="settings-stack">
-              <p className="setting-note">
-                Model providers and tiers are configured server-side in{" "}
-                <code>.env</code> (see <code>.env.example</code>). Restart the
-                dev server after editing <code>.env</code>.
-              </p>
+              <p className="setting-note">{t.modelsEnvNote}</p>
               {config ? (
                 <dl className="model-list">
                   <div>
-                    <dt>Default Provider</dt>
+                    <dt>{t.defaultProviderLabel}</dt>
                     <dd>
                       <span className="provider-tag">
                         {config.models.defaultProvider}
@@ -476,13 +521,13 @@ export function SettingsModal({
                     </dd>
                   </div>
                   <div>
-                    <dt>Ollama Host</dt>
+                    <dt>{t.ollamaHostLabel}</dt>
                     <dd>
                       <code>{config.models.ollamaHost}</code>
                     </dd>
                   </div>
                   <div>
-                    <dt>System 1 Decider</dt>
+                    <dt>{t.system1Label}</dt>
                     <dd>
                       <code>{config.models.roles.system1.modelId}</code>
                       <span className="provider-tag">
@@ -491,7 +536,7 @@ export function SettingsModal({
                     </dd>
                   </div>
                   <div>
-                    <dt>Fast Action</dt>
+                    <dt>{t.fastActionLabel}</dt>
                     <dd>
                       <code>{config.models.roles.fast.modelId}</code>
                       <span className="provider-tag">
@@ -500,7 +545,7 @@ export function SettingsModal({
                     </dd>
                   </div>
                   <div>
-                    <dt>Story Chat</dt>
+                    <dt>{t.storyChatLabel}</dt>
                     <dd>
                       <code>{config.models.roles.chat.modelId}</code>
                       <span className="provider-tag">
@@ -509,7 +554,7 @@ export function SettingsModal({
                     </dd>
                   </div>
                   <div>
-                    <dt>Character (Hermit)</dt>
+                    <dt>{t.characterLabel}</dt>
                     <dd>
                       <code>{config.models.roles.character.modelId}</code>
                       <span className="provider-tag">
@@ -518,17 +563,17 @@ export function SettingsModal({
                     </dd>
                   </div>
                   <div>
-                    <dt>Ollama Speech Model</dt>
+                    <dt>{t.speechModelLabel}</dt>
                     <dd>
                       <code>{config.speech.model}</code>
                       <span className="provider-tag">
-                        {config.speech.enabled ? "enabled" : "disabled"}
+                        {config.speech.enabled ? t.enabled : t.disabled}
                       </span>
                     </dd>
                   </div>
                 </dl>
               ) : (
-                <p className="muted">Waiting for /eve/v1/adventure/config...</p>
+                <p className="muted">{t.connectingConfig}</p>
               )}
             </div>
           ) : null}
@@ -540,10 +585,10 @@ export function SettingsModal({
             onClick={() => onChange(DEFAULT_SETTINGS)}
             type="button"
           >
-            Reset to Defaults
+            {t.resetDefaults}
           </button>
           <button className="primary-btn" onClick={onClose} type="button">
-            Done
+            {t.done}
           </button>
         </footer>
       </div>

@@ -446,7 +446,8 @@ export class AdventureScene {
     // Animate Dungeon Master Spirit Wisp (flares & spins faster when Master Aldric narrates)
     const dmSpeaking =
       this.speechState.isPlaying &&
-      this.speechState.activeSpeaker === "Dungeon Master";
+      (this.speechState.activeSpeaker === "narrator" ||
+        this.speechState.activeSpeaker === "Dungeon Master");
     const wisp = this.rooms.narratorWisp;
     const wispHome = ROOM_ATMOSPHERE[this.worldState.location].wispHome;
     const targetWispX = wispHome.x + Math.sin(t * 0.85) * 0.42;
@@ -483,7 +484,8 @@ export class AdventureScene {
       const c = this.rooms.clearing;
       const hermitSpeaking =
         this.speechState.isPlaying &&
-        this.speechState.activeSpeaker === "The Hermit";
+        (this.speechState.activeSpeaker === "hermit" ||
+          this.speechState.activeSpeaker === "The Hermit");
       const hoverHermit = this.hoveredMeta?.id === "hermit";
 
       // Breathing torso & cloak rise

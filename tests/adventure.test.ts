@@ -21,6 +21,8 @@ import {
   unlock,
   use,
 } from "../agent/lib/world/engine.js";
+import { STRINGS } from "../web/i18n.js";
+import { DEFAULT_SETTINGS } from "../web/settings.js";
 
 const ENV_KEYS = [
   "MODEL_PROVIDER",
@@ -179,5 +181,21 @@ describe("character voices & speech preparation", () => {
       "### **The Clearing**\n*Birch trees* lean over `damp stones`. [Map](https://example.com)",
     );
     expect(cleaned).toBe("The Clearing Birch trees lean over damp stones. Map");
+  });
+});
+
+describe("localization & settings", () => {
+  test("provides complete English (LTR) and Hebrew (RTL) translations", () => {
+    expect(STRINGS.en.dir).toBe("ltr");
+    expect(STRINGS.he.dir).toBe("rtl");
+    expect(STRINGS.he.rooms.clearing.name).toBe("קרחת יער טחובה");
+    expect(STRINGS.he.rooms.cottage.name).toBe("הבקתה הנטושה");
+    expect(STRINGS.he.rooms.cellar.name).toBe("המרתף");
+    expect(Object.keys(STRINGS.he.interactives).sort()).toEqual(
+      Object.keys(STRINGS.en.interactives).sort(),
+    );
+    expect(DEFAULT_SETTINGS.language).toBe("en");
+    expect(DEFAULT_SETTINGS.speechEngine).toBe("ollama");
+    expect(DEFAULT_SETTINGS.animationsEnabled).toBe(true);
   });
 });

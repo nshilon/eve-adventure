@@ -10,6 +10,7 @@ import {
   useState,
 } from "react";
 import { AdventureCanvas } from "./AdventureCanvas.js";
+import { type AppLanguage, STRINGS } from "./i18n.js";
 import { SettingsModal } from "./SettingsModal.js";
 import type { SceneWorldState } from "./scene/AdventureScene.js";
 import type { RoomId } from "./scene/rooms.js";
@@ -40,18 +41,6 @@ interface WorldStateSnapshot {
   npcHolds?: Record<string, string[]>;
   flags?: Record<string, boolean>;
 }
-
-const ROOM_DISPLAY_NAMES: Record<RoomId, string> = {
-  clearing: "A Mossy Clearing",
-  cottage: "The Abandoned Cottage",
-  cellar: "The Cellar",
-};
-
-const ITEM_DISPLAY_NAMES: Record<string, string> = {
-  potion: "unlabeled potion",
-  hoard: "small hoard of coins",
-  rusty_key: "rusty key",
-};
 
 function loadSavedSession(): SavedSession {
   try {
@@ -105,20 +94,21 @@ interface DerivedWorldHud {
   roomName: string;
   roomId: RoomId;
   exits: string[];
-  itemsHere: string[];
   charactersHere: string[];
   inventory: string[];
   trapdoorUnlocked: boolean;
   sceneState: SceneWorldState;
 }
 
-function deriveWorldHud(messages: readonly EveMessage[]): DerivedWorldHud {
-  let roomName = "A Mossy Clearing";
+function deriveWorldHud(
+  messages: readonly EveMessage[],
+  language: AppLanguage,
+): DerivedWorldHud {
+  const t = STRINGS[language];
   let roomId: RoomId = "clearing";
   let exits: string[] = ["east"];
-  let itemsHere: string[] = [];
-  let charactersHere: string[] = ["the hermit"];
-  const inventorySet = new Set<string>();
+  let charactersHere: string[] = ["hermit"];
+  const inventoryIds = new Set<string>();
   let trapdoorUnlocked = false;
   let latestSnapshot: WorldStateSnapshot | null = null;
 
@@ -136,8 +126,7 @@ function deriveWorldHud(messages: readonly EveMessage[]): DerivedWorldHud {
 
       const roomMatch = facts.match(/^room:\s*(.+)$/m);
       if (roomMatch) {
-        roomName = roomMatch[1].trim();
-        roomId = normalizeRoomId(roomName);
+        roomId = normalizeRoomId(roomMatch[1].trim());
       }
 
       const exitsMatch = facts.match(/^exits:\s*(.+)$/m);
@@ -147,40 +136,22 @@ function deriveWorldHud(messages: readonly EveMessage[]): DerivedWorldHud {
           raw === "none" ? [] : raw.split(",").map((entry) => entry.trim());
       }
 
-      const itemsMatch = facts.match(/^items here:\s*(.+)$/m);
-      if (itemsMatch) {
-        const raw = itemsMatch[1].trim();
-        itemsHere =
-          raw === "none" ? [] : raw.split(",").map((entry) => entry.trim());
-      }
-
-      const charsMatch = facts.match(/^characters here:\s*(.+)$/m);
-      if (charsMatch) {
-        const raw = charsMatch[1].trim();
-        charactersHere =
-          raw === "none" ? [] : raw.split(",").map((entry) => entry.trim());
-      }
-
       const carryingMatch = facts.match(/^carrying:\s*(.+)$/m);
       if (carryingMatch) {
-        inventorySet.clear();
+        inventoryIds.clear();
         const raw = carryingMatch[1].trim();
         if (raw !== "nothing") {
           for (const item of raw.split(",")) {
-            inventorySet.add(item.trim());
+            inventoryIds.add(item.trim());
           }
         }
       }
 
       const tookMatch = facts.match(/^took the (.+)$/m);
-      if (tookMatch) {
-        inventorySet.add(tookMatch[1].trim());
-      }
+      if (tookMatch) inventoryIds.add(tookMatch[1].trim());
 
       const gaveMatch = facts.match(/hands you the (.+)$/m);
-      if (gaveMatch) {
-        inventorySet.add(gaveMatch[1].trim());
-      }
+      if (gaveMatch) inventoryIds.add(gaveMatch[1].trim());
 
       if (facts.includes("unlocked the trapdoor")) {
         trapdoorUnlocked = true;
@@ -190,12 +161,11 @@ function deriveWorldHud(messages: readonly EveMessage[]): DerivedWorldHud {
 
   if (latestSnapshot) {
     roomId = normalizeRoomId(latestSnapshot.location);
-    roomName = ROOM_DISPLAY_NAMES[roomId];
     trapdoorUnlocked = latestSnapshot.doors?.trapdoor?.locked === false;
     if (Array.isArray(latestSnapshot.inventory)) {
-      inventorySet.clear();
+      inventoryIds.clear();
       for (const id of latestSnapshot.inventory) {
-        inventorySet.add(ITEM_DISPLAY_NAMES[id] ?? id);
+        inventoryIds.add(id);
       }
     }
     exits =
@@ -204,28 +174,41 @@ function deriveWorldHud(messages: readonly EveMessage[]): DerivedWorldHud {
         : roomId === "cottage"
           ? ["west", "down"]
           : ["up"];
-    charactersHere = roomId === "clearing" ? ["the hermit"] : [];
+    charactersHere = roomId === "clearing" ? ["hermit"] : [];
+  } else {
+    charactersHere = roomId === "clearing" ? ["hermit"] : [];
   }
 
-  const inventory = [...inventorySet];
+  const localizeItem = (raw: string): string => {
+    if (t.items[raw]) return t.items[raw];
+    const lower = raw.toLowerCase();
+    if (lower.includes("potion")) return t.items.potion;
+    if (lower.includes("hoard") || lower.includes("coin")) return t.items.hoard;
+    if (lower.includes("key")) return t.items.rusty_key;
+    return raw;
+  };
+
+  const rawInventory = [...inventoryIds];
   const hermitHasKey = latestSnapshot?.npcHolds?.hermit
     ? latestSnapshot.npcHolds.hermit.includes("rusty_key")
-    : !inventory.some((i) => i.includes("key"));
+    : !rawInventory.some((i) => i.toLowerCase().includes("key"));
   const potionInCottage = latestSnapshot?.itemLocations
     ? latestSnapshot.itemLocations.potion === "cottage"
-    : !inventory.some((i) => i.includes("potion"));
+    : !rawInventory.some((i) => i.toLowerCase().includes("potion"));
   const hoardInCellar = latestSnapshot?.itemLocations
     ? latestSnapshot.itemLocations.hoard === "cellar"
-    : !inventory.some((i) => i.includes("hoard") || i.includes("coin"));
+    : !rawInventory.some(
+        (i) =>
+          i.toLowerCase().includes("hoard") || i.toLowerCase().includes("coin"),
+      );
   const potionDrunk = latestSnapshot?.flags?.potion_drunk === true;
 
   return {
-    roomName,
+    roomName: t.rooms[roomId].name,
     roomId,
-    exits,
-    itemsHere,
-    charactersHere,
-    inventory,
+    exits: exits.map((d) => t.directions[d] ?? d),
+    charactersHere: charactersHere.map((c) => t.npcs[c] ?? c),
+    inventory: rawInventory.map(localizeItem),
     trapdoorUnlocked,
     sceneState: {
       location: roomId,
@@ -254,19 +237,6 @@ function extractLastResolvedModel(
   return null;
 }
 
-const QUICK_ACTIONS = [
-  { label: "Look around", command: "look around" },
-  {
-    label: "Talk to the hermit",
-    command: "talk to the hermit about the cottage",
-  },
-  { label: "Inventory", command: "check my inventory" },
-  { label: "Go east", command: "go east" },
-  { label: "Go west", command: "go west" },
-  { label: "Go down", command: "go down" },
-  { label: "Go up", command: "go up" },
-];
-
 export function App() {
   const [saved] = useState<SavedSession>(() => loadSavedSession());
   const [config, setConfig] = useState<AdventureConfig | null>(null);
@@ -277,7 +247,10 @@ export function App() {
   const [input, setInput] = useState("");
   const spokenIdsRef = useRef<Set<string>>(new Set());
   const feedEndRef = useRef<HTMLDivElement | null>(null);
+  const languageRef = useRef<AppLanguage>(settings.language);
+  languageRef.current = settings.language;
 
+  const t = STRINGS[settings.language];
   const serverOllamaSpeechEnabled = config ? config.speech.enabled : true;
   const speech = useSpeechQueue(settings, serverOllamaSpeechEnabled);
   const speechIsOn = settings.speechEngine !== "off";
@@ -287,7 +260,12 @@ export function App() {
     saveSettings(next);
   }, []);
 
-  // Load server config & seed default Ollama voices if user hasn't customized them
+  // Sync HTML lang & RTL/LTR direction whenever language changes
+  useEffect(() => {
+    document.documentElement.lang = settings.language;
+    document.documentElement.dir = STRINGS[settings.language].dir;
+  }, [settings.language]);
+
   useEffect(() => {
     let active = true;
     fetch("/eve/v1/adventure/config")
@@ -320,9 +298,15 @@ export function App() {
 
   const cycleQuickMute = useCallback(() => {
     if (settings.speechEngine === "off") {
+      const preferred =
+        settings.language === "he" && speech.browserSpeechSupported
+          ? "browser"
+          : serverOllamaSpeechEnabled
+            ? "ollama"
+            : "browser";
       updateSettings({
         ...settings,
-        speechEngine: serverOllamaSpeechEnabled ? "ollama" : "browser",
+        speechEngine: preferred,
       });
     } else {
       speech.stop();
@@ -335,6 +319,13 @@ export function App() {
     initialSession: saved.session,
     resume: saved.session !== undefined,
     prewarm: true,
+    prepareSend: (payload) => ({
+      ...payload,
+      clientContext: {
+        language: languageRef.current === "he" ? "Hebrew (עברית)" : "English",
+        languageCode: languageRef.current,
+      },
+    }),
   });
 
   useEffect(() => {
@@ -363,7 +354,6 @@ export function App() {
     }
   }, [agent.messages, saved.events]);
 
-  // Auto-speak completed character lines and Dungeon Master narration when enabled.
   useEffect(() => {
     if (!speechIsOn || !settings.autoSpeak || agent.status !== "idle") return;
     const queue: SpeechRequestItem[] = [];
@@ -382,8 +372,8 @@ export function App() {
           spokenIdsRef.current.add(part.callId);
           queue.push({
             id: part.callId,
-            speaker: part.output.speaker ?? "hermit",
-            speakerName: part.output.speakerName ?? "The Hermit",
+            speaker: "hermit",
+            speakerName: t.hermit,
             text: part.output.line,
           });
         }
@@ -400,7 +390,7 @@ export function App() {
           queue.push({
             id: msg.id,
             speaker: "narrator",
-            speakerName: "Dungeon Master",
+            speakerName: t.dungeonMaster,
             text,
           });
         }
@@ -416,6 +406,8 @@ export function App() {
     settings.autoSpeak,
     speech.enqueue,
     speechIsOn,
+    t.dungeonMaster,
+    t.hermit,
   ]);
 
   const messageCount = agent.messages.length;
@@ -425,19 +417,28 @@ export function App() {
   }, [messageCount, agent.status]);
 
   const worldHud = useMemo(
-    () => deriveWorldHud(agent.messages),
-    [agent.messages],
+    () => deriveWorldHud(agent.messages, settings.language),
+    [agent.messages, settings.language],
   );
   const lastModelId = useMemo(
     () => extractLastResolvedModel(agent.events),
     [agent.events],
   );
+
+  // Map localized display speaker back to canonical ID for language-independent 3D animation
+  const canonicalActiveSpeaker =
+    speech.activeSpeaker === t.hermit || speech.activeSpeaker === "The Hermit"
+      ? "hermit"
+      : speech.activeSpeaker
+        ? "narrator"
+        : null;
+
   const sceneSpeechState = useMemo(
     () => ({
-      activeSpeaker: speechIsOn ? speech.activeSpeaker : null,
+      activeSpeaker: speechIsOn ? canonicalActiveSpeaker : null,
       isPlaying: speechIsOn && speech.isPlaying,
     }),
-    [speechIsOn, speech.activeSpeaker, speech.isPlaying],
+    [canonicalActiveSpeaker, speechIsOn, speech.isPlaying],
   );
 
   const pendingApprovals = useMemo(
@@ -508,20 +509,20 @@ export function App() {
   ];
 
   const activeVoiceLabel = (speaker: "narrator" | "hermit"): string => {
-    if (settings.speechEngine === "off") return "Speech disabled";
+    if (settings.speechEngine === "off") return t.speechDisabled;
     if (settings.speechEngine === "browser") {
       const configured = settings.browserVoices[speaker].voiceName;
-      return `Web Speech · ${configured || "Auto"}`;
+      return `Web Speech · ${configured || (settings.language === "he" ? "he-IL" : "Auto")}`;
     }
     return `Phonon · ${settings.ollamaVoices[speaker]}`;
   };
 
   const speechStatusButtonLabel =
     settings.speechEngine === "off"
-      ? "Speech: OFF"
+      ? t.speechOff
       : settings.speechEngine === "browser"
-        ? "Speech: Web API"
-        : "Speech: Phonon";
+        ? t.speechBrowser
+        : t.speechOllama;
 
   const renderToolPart = (part: EveToolPart) => {
     if (
@@ -537,9 +538,7 @@ export function App() {
             <div className="speaker-meta">
               <span className="speaker-sigil hermit">H</span>
               <div>
-                <div className="speaker-name">
-                  {output.speakerName ?? "The Hermit"}
-                </div>
+                <div className="speaker-name">{t.hermit}</div>
                 <div className="speaker-voice">
                   {activeVoiceLabel("hermit")}
                 </div>
@@ -552,27 +551,32 @@ export function App() {
                   speakNow({
                     id: part.callId,
                     speaker: "hermit",
-                    speakerName: output.speakerName ?? "The Hermit",
+                    speakerName: t.hermit,
                     text: output.line,
                   })
                 }
                 type="button"
               >
                 {isActive && speech.isLoading
-                  ? "Synthesizing..."
+                  ? t.synthesizing
                   : isActive && speech.isPlaying
-                    ? "Stop"
-                    : "Speak"}
+                    ? t.stop
+                    : t.speak}
               </button>
             ) : null}
           </div>
           <blockquote className="npc-quote">"{output.line}"</blockquote>
           <div className="npc-badges">
             {output.offers ? (
-              <span className="badge offer">Offers: {output.offers.item}</span>
+              <span className="badge offer">
+                {t.offersLabel}:{" "}
+                {t.items[output.offers.item] ?? output.offers.item}
+              </span>
             ) : null}
             {output.hint ? (
-              <span className="badge hint">Hint: {output.hint}</span>
+              <span className="badge hint">
+                {t.hintLabel}: {output.hint}
+              </span>
             ) : null}
           </div>
         </div>
@@ -595,16 +599,13 @@ export function App() {
   };
 
   return (
-    <div className="shell">
+    <div className="shell" dir={t.dir}>
       <header className="topbar">
         <div className="brand">
           <div className="brand-crest">E</div>
           <div>
-            <h1>Eve Adventure</h1>
-            <p className="subtitle">
-              Interactive WebGPU 3D Dungeon · eve 1.5 + System 1 + Phonon / Web
-              Speech
-            </p>
+            <h1>{t.appTitle}</h1>
+            <p className="subtitle">{t.appSubtitle}</p>
           </div>
         </div>
         <div className="topbar-actions">
@@ -619,14 +620,13 @@ export function App() {
                 {speech.activeSpeaker} ({speech.activeVoice ?? "..."})
               </span>
               <button className="ghost-btn" onClick={speech.stop} type="button">
-                Stop
+                {t.stop}
               </button>
             </div>
           ) : null}
           <button
             className={`toggle-btn ${speechIsOn ? "on" : "muted-toggle"}`}
             onClick={cycleQuickMute}
-            title="Click to mute/unmute speech; open Settings to switch engines"
             type="button"
           >
             {speechStatusButtonLabel}
@@ -636,7 +636,7 @@ export function App() {
             onClick={() => setSettingsOpen(true)}
             type="button"
           >
-            Settings
+            {t.settings} ({settings.language === "he" ? "עב" : "EN"})
           </button>
           <button
             className="ghost-btn"
@@ -644,7 +644,7 @@ export function App() {
             onClick={() => void handleNewAdventure()}
             type="button"
           >
-            New Adventure
+            {t.newAdventure}
           </button>
         </div>
       </header>
@@ -656,6 +656,7 @@ export function App() {
               animationsEnabled={settings.animationsEnabled}
               disabled={isResuming}
               forceWebGL={settings.rendererPreference === "webgl2"}
+              language={settings.language}
               onAction={sendCommand}
               roomName={worldHud.roomName}
               speechState={sceneSpeechState}
@@ -667,30 +668,23 @@ export function App() {
             <div className="feed">
               {agent.messages.length === 0 ? (
                 <div className="welcome-card">
-                  <p className="eyebrow">A Mossy Clearing</p>
-                  <h2>Explore the World Above & Below</h2>
-                  <p>
-                    Click characters, doors, potions, or treasure directly in
-                    the 3D WebGPU scene above — or type your own commands below.
-                  </p>
+                  <p className="eyebrow">{t.welcomeEyebrow}</p>
+                  <h2>{t.welcomeTitle}</h2>
+                  <p>{t.welcomeBody}</p>
                   <div className="welcome-starters">
                     <button
                       className="primary-btn"
-                      onClick={() => sendCommand("Look around")}
+                      onClick={() => sendCommand(t.quickActions[0].command)}
                       type="button"
                     >
-                      Look Around
+                      {t.lookAroundBtn}
                     </button>
                     <button
                       className="secondary-btn"
-                      onClick={() =>
-                        sendCommand(
-                          "Greet the hermit and ask him about the cottage.",
-                        )
-                      }
+                      onClick={() => sendCommand(t.quickActions[1].command)}
                       type="button"
                     >
-                      Speak to the Hermit
+                      {t.speakHermitBtn}
                     </button>
                   </div>
                 </div>
@@ -735,7 +729,9 @@ export function App() {
                           <div className="speaker-meta">
                             <span className="speaker-sigil dm">DM</span>
                             <div>
-                              <div className="speaker-name">Dungeon Master</div>
+                              <div className="speaker-name">
+                                {t.dungeonMaster}
+                              </div>
                               <div className="speaker-voice">
                                 {activeVoiceLabel("narrator")}
                               </div>
@@ -748,17 +744,17 @@ export function App() {
                                 speakNow({
                                   id: message.id,
                                   speaker: "narrator",
-                                  speakerName: "Dungeon Master",
+                                  speakerName: t.dungeonMaster,
                                   text: combinedText,
                                 })
                               }
                               type="button"
                             >
                               {isSpeakingDm && speech.isLoading
-                                ? "Synthesizing..."
+                                ? t.synthesizing
                                 : isSpeakingDm && speech.isPlaying
-                                  ? "Stop"
-                                  : "Speak"}
+                                  ? t.stop
+                                  : t.speak}
                             </button>
                           ) : null}
                         </div>
@@ -775,7 +771,7 @@ export function App() {
 
               {pendingApprovals.map(({ interactionId, request }) => (
                 <div className="approval-card" key={interactionId}>
-                  <div className="approval-eyebrow">Human-in-the-Loop Gate</div>
+                  <div className="approval-eyebrow">{t.hitlGate}</div>
                   <p className="approval-prompt">{request.prompt}</p>
                   <div className="approval-actions">
                     {(request.options ?? []).map((option) => (
@@ -804,7 +800,7 @@ export function App() {
               {isBusy ? (
                 <div className="status-pill">
                   <span className="pulse-dot" />
-                  The Dungeon Master weighs your action...
+                  {t.dmThinking}
                 </div>
               ) : null}
 
@@ -823,7 +819,7 @@ export function App() {
 
             <div className="composer-area">
               <div className="quick-bar">
-                {QUICK_ACTIONS.map((action) => (
+                {t.quickActions.map((action) => (
                   <button
                     className="quick-chip"
                     disabled={isResuming}
@@ -837,10 +833,10 @@ export function App() {
               </div>
               <form className="composer" onSubmit={handleSubmit}>
                 <input
-                  aria-label="Adventure command"
+                  aria-label={t.commandPlaceholder}
                   disabled={isResuming}
                   onChange={(e) => setInput(e.target.value)}
-                  placeholder="What do you do? (or click objects directly in the 3D scene)"
+                  placeholder={t.commandPlaceholder}
                   value={input}
                 />
                 {hasActiveTurn ? (
@@ -849,7 +845,7 @@ export function App() {
                     onClick={() => void agent.cancel()}
                     type="button"
                   >
-                    Cancel
+                    {t.cancel}
                   </button>
                 ) : null}
                 <button
@@ -857,7 +853,7 @@ export function App() {
                   disabled={isResuming || input.trim().length === 0}
                   type="submit"
                 >
-                  Act
+                  {t.act}
                 </button>
               </form>
             </div>
@@ -866,20 +862,20 @@ export function App() {
 
         <aside className="sidebar">
           <div className="hud-card">
-            <h3>World Map</h3>
-            <div className="map-grid">
+            <h3>{t.worldMapTitle}</h3>
+            <div className="map-grid" dir="ltr">
               <div
                 className={`map-node ${worldHud.roomId === "clearing" ? "current" : ""}`}
               >
-                <span className="node-title">Clearing</span>
-                <span className="node-meta">Hermit</span>
+                <span className="node-title">{t.rooms.clearing.short}</span>
+                <span className="node-meta">{t.rooms.clearing.badge}</span>
               </div>
               <span className="map-edge">⇄</span>
               <div
                 className={`map-node ${worldHud.roomId === "cottage" ? "current" : ""}`}
               >
-                <span className="node-title">Cottage</span>
-                <span className="node-meta">Potion</span>
+                <span className="node-title">{t.rooms.cottage.short}</span>
+                <span className="node-meta">{t.rooms.cottage.badge}</span>
               </div>
               <span className="map-edge">
                 {worldHud.trapdoorUnlocked ? "⇄" : "🔒"}
@@ -887,73 +883,73 @@ export function App() {
               <div
                 className={`map-node ${worldHud.roomId === "cellar" ? "current" : ""}`}
               >
-                <span className="node-title">Cellar</span>
-                <span className="node-meta">Hoard</span>
+                <span className="node-title">{t.rooms.cellar.short}</span>
+                <span className="node-meta">{t.rooms.cellar.badge}</span>
               </div>
             </div>
             <dl className="hud-stats">
               <div>
-                <dt>Location</dt>
+                <dt>{t.locationLabel}</dt>
                 <dd>{worldHud.roomName}</dd>
               </div>
               <div>
-                <dt>Exits</dt>
-                <dd>{worldHud.exits.join(", ") || "none"}</dd>
+                <dt>{t.exitsLabel}</dt>
+                <dd>{worldHud.exits.join(", ") || t.none}</dd>
               </div>
               <div>
-                <dt>Present</dt>
-                <dd>{worldHud.charactersHere.join(", ") || "no one"}</dd>
+                <dt>{t.presentLabel}</dt>
+                <dd>{worldHud.charactersHere.join(", ") || t.noOne}</dd>
               </div>
               <div>
-                <dt>Inventory</dt>
-                <dd>{worldHud.inventory.join(", ") || "empty"}</dd>
+                <dt>{t.inventoryLabel}</dt>
+                <dd>{worldHud.inventory.join(", ") || t.empty}</dd>
               </div>
             </dl>
           </div>
 
           <div className="hud-card">
             <div className="hud-card-header">
-              <h3>Voice Studio</h3>
+              <h3>{t.voiceStudioTitle}</h3>
               <button
                 className="mini-toggle"
                 onClick={() => setSettingsOpen(true)}
                 type="button"
               >
-                Configure
+                {t.configure}
               </button>
             </div>
             <dl className="hud-stats">
               <div>
-                <dt>Engine</dt>
+                <dt>{t.engineLabel}</dt>
                 <dd>
                   {settings.speechEngine === "off"
-                    ? "Disabled"
+                    ? t.disabled
                     : settings.speechEngine === "browser"
-                      ? "Web Speech API"
-                      : "Ollama Phonon"}
+                      ? t.webSpeechApi
+                      : t.ollamaPhonon}
                 </dd>
               </div>
               <div>
-                <dt>Dungeon Master</dt>
+                <dt>{t.dungeonMaster}</dt>
                 <dd>{activeVoiceLabel("narrator")}</dd>
               </div>
               <div>
-                <dt>The Hermit</dt>
+                <dt>{t.hermit}</dt>
                 <dd>{activeVoiceLabel("hermit")}</dd>
               </div>
               <div>
-                <dt>Auto-Speak</dt>
-                <dd>{speechIsOn && settings.autoSpeak ? "ON" : "OFF"}</dd>
+                <dt>{t.autoSpeakLabel}</dt>
+                <dd>{speechIsOn && settings.autoSpeak ? t.on : t.off}</dd>
               </div>
             </dl>
           </div>
 
           <div className="hud-card">
-            <h3>Model Routing (.env)</h3>
+            <h3>{t.modelsTitle}</h3>
             {config ? (
               <dl className="model-list">
                 <div>
-                  <dt>System 1</dt>
+                  <dt>{t.system1Label}</dt>
                   <dd>
                     <code>{config.models.roles.system1.modelId}</code>
                     <span className="provider-tag">
@@ -962,7 +958,7 @@ export function App() {
                   </dd>
                 </div>
                 <div>
-                  <dt>Fast Action</dt>
+                  <dt>{t.fastActionLabel}</dt>
                   <dd>
                     <code>{config.models.roles.fast.modelId}</code>
                     <span className="provider-tag">
@@ -971,7 +967,7 @@ export function App() {
                   </dd>
                 </div>
                 <div>
-                  <dt>Story Chat</dt>
+                  <dt>{t.storyChatLabel}</dt>
                   <dd>
                     <code>{config.models.roles.chat.modelId}</code>
                     <span className="provider-tag">
@@ -980,7 +976,7 @@ export function App() {
                   </dd>
                 </div>
                 <div>
-                  <dt>Character</dt>
+                  <dt>{t.characterLabel}</dt>
                   <dd>
                     <code>{config.models.roles.character.modelId}</code>
                     <span className="provider-tag">
@@ -990,11 +986,11 @@ export function App() {
                 </div>
               </dl>
             ) : (
-              <p className="muted">Connecting to /eve/v1/adventure/config...</p>
+              <p className="muted">{t.connectingConfig}</p>
             )}
             {lastModelId ? (
               <div className="last-routed">
-                Last turn routed to <code>{lastModelId}</code>
+                {t.lastRoutedPrefix} <code>{lastModelId}</code>
               </div>
             ) : null}
           </div>

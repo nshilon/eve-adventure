@@ -33,7 +33,7 @@ async function assessPlayerSpeech(message: string, abortSignal: AbortSignal) {
         asksAboutSecret: {
           type: "boolean",
           instructions:
-            "Did the player ask plainly about the cottage, the cellar, the trapdoor, or a key?",
+            "Did the player ask plainly about the cottage, the cellar, the trapdoor, or a key (in English or Hebrew, e.g. בקתה, מרתף, דלת סתרים, מפתח)?",
           criteria: {
             true: "Player explicitly asks about the cottage, cellar, trapdoor, or key",
             false:
@@ -68,14 +68,24 @@ export default defineWorkflowTool({
       .string()
       .min(1)
       .describe("Exactly what the player said or asked the hermit."),
+    language: z
+      .enum(["en", "he"])
+      .optional()
+      .describe(
+        "Optional reply language: 'en' for English or 'he' for Hebrew.",
+      ),
   }),
-  async execute({ message }, ctx) {
+  async execute({ message, language }, ctx) {
     "use workflow";
     // Quick System 1 pre-classification (runs in a durable step) to guide character consistency.
     const assessment = await assessPlayerSpeech(message, ctx.abortSignal);
+    const langInstruction =
+      language === "he"
+        ? "\n[Respond in natural, weathered Hebrew (עברית) for `line` and `hint`. Keep `offers.item` as 'rusty_key'.]"
+        : "";
     const promptForHermit = assessment
-      ? `Player says: "${message}"\n\n[Quick instinct — tone: ${assessment.tone}; asked about cottage/cellar/trapdoor/key: ${assessment.asksAboutSecret ? "yes" : "no"}]`
-      : message;
+      ? `Player says: "${message}"\n\n[Quick instinct — tone: ${assessment.tone}; asked about cottage/cellar/trapdoor/key: ${assessment.asksAboutSecret ? "yes" : "no"}]${langInstruction}`
+      : `${message}${langInstruction}`;
 
     const response = await ctx.agent("hermit").send(promptForHermit, {
       outputSchema: hermitReplySchema,

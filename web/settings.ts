@@ -1,13 +1,16 @@
+import type { AppLanguage } from "./i18n.js";
+
 export type SpeechEngine = "ollama" | "browser" | "off";
 export type RendererPreference = "auto" | "webgl2";
 
 export interface BrowserVoiceTuning {
-  voiceName: string; // empty string = auto-pick matching English voice
+  voiceName: string; // empty string = auto-pick matching voice for current language
   rate: number;
   pitch: number;
 }
 
 export interface AdventureSettings {
+  language: AppLanguage;
   speechEngine: SpeechEngine;
   autoSpeak: boolean;
   fallbackToBrowserSpeech: boolean;
@@ -28,6 +31,7 @@ export interface AdventureSettings {
 export const SETTINGS_STORAGE_KEY = "eve-adventure.settings.v1";
 
 export const DEFAULT_SETTINGS: AdventureSettings = {
+  language: "en",
   speechEngine: "ollama",
   autoSpeak: true,
   fallbackToBrowserSpeech: true,

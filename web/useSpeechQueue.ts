@@ -35,8 +35,18 @@ function cleanSpeechText(raw: string): string {
 function pickDefaultBrowserVoice(
   voices: SpeechSynthesisVoice[],
   speaker: string,
+  language: "en" | "he",
 ): SpeechSynthesisVoice | null {
   if (voices.length === 0) return null;
+  if (language === "he") {
+    const hebrew = voices.filter((v) => {
+      const lang = v.lang.toLowerCase();
+      return lang.startsWith("he") || lang.startsWith("iw");
+    });
+    if (hebrew.length > 0) {
+      return speaker === "hermit" && hebrew.length > 1 ? hebrew[1] : hebrew[0];
+    }
+  }
   const english = voices.filter((v) => v.lang.toLowerCase().startsWith("en"));
   const pool = english.length > 0 ? english : voices;
   if (speaker === "hermit" && pool.length > 1) {
@@ -129,6 +139,7 @@ export function useSpeechQueue(
           return;
         }
         const speakerKey = item.speaker === "hermit" ? "hermit" : "narrator";
+        const language = settingsRef.current.language;
         const tuning = settingsRef.current.browserVoices[speakerKey];
         const voices =
           browserVoicesRef.current.length > 0
@@ -138,12 +149,13 @@ export function useSpeechQueue(
         const selectedVoice =
           (tuning.voiceName
             ? voices.find((v) => v.name === tuning.voiceName)
-            : null) ?? pickDefaultBrowserVoice(voices, speakerKey);
+            : null) ?? pickDefaultBrowserVoice(voices, speakerKey, language);
 
         const utterance = new SpeechSynthesisUtterance(cleaned);
+        utterance.lang =
+          selectedVoice?.lang ?? (language === "he" ? "he-IL" : "en-US");
         if (selectedVoice) {
           utterance.voice = selectedVoice;
-          utterance.lang = selectedVoice.lang;
         }
         utterance.rate = tuning.rate;
         utterance.pitch = tuning.pitch;
