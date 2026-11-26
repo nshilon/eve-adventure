@@ -1,4 +1,4 @@
-import type { World, GameState, VerbResult, Direction } from "./types.js";
+import type { Direction, GameState, VerbResult, World } from "./types.js";
 
 export function initialState(world: World): GameState {
   const itemLocations: Record<string, string> = {};
@@ -56,7 +56,7 @@ export function move(world: World, s: GameState, dir: Direction): VerbResult {
   const door = world.doors.find(
     (d) =>
       (d.from === s.location && d.to === dest) ||
-      (d.from === dest && d.to === s.location)
+      (d.from === dest && d.to === s.location),
   );
   if (door && s.doors[door.id].locked) {
     return { ok: false, facts: `the ${door.id} is locked`, state: s };
@@ -116,7 +116,7 @@ export function inventory(world: World, s: GameState): VerbResult {
   };
 }
 
-export function use(world: World, s: GameState, itemId: string): VerbResult {
+export function use(_world: World, s: GameState, itemId: string): VerbResult {
   if (!s.inventory.includes(itemId))
     return { ok: false, facts: `you are not carrying that`, state: s };
   if (itemId === "potion") {
@@ -133,7 +133,7 @@ export function npcGive(
   world: World,
   s: GameState,
   npcId: string,
-  itemQuery: string
+  itemQuery: string,
 ): VerbResult {
   const npc = world.npcs[npcId];
   if (!npc) return { ok: false, facts: `there is no such character`, state: s };

@@ -129,12 +129,12 @@ Configure `ANTHROPIC_API_KEY` and any Vercel Connect credentials in your Vercel 
 
 ## Scripts
 
-| Command | Description |
-|---|---|
-| `npm run dev` | Start dev server with eve TUI |
-| `npm run build` | Compile with eve |
-| `npm run start` | Production start |
-| `npm run typecheck` | Run TypeScript checks |
+| Command             | Description                   |
+| ------------------- | ----------------------------- |
+| `npm run dev`       | Start dev server with eve TUI |
+| `npm run build`     | Compile with eve              |
+| `npm run start`     | Production start              |
+| `npm run typecheck` | Run TypeScript checks         |
 
 ---
 

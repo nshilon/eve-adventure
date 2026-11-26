@@ -1,5 +1,5 @@
 {
-  "name": "eve-adveture",
+  "name": "eve-adventure",
   "version": "0.0.0",
   "type": "module",
   "imports": {
@@ -10,25 +10,20 @@
     "build": "eve build",
     "dev": "eve dev",
     "start": "eve start",
-    "typecheck": "tsgo"
+    "typecheck": "tsgo",
+    "lint": "biome check .",
+    "lint:fix": "biome check --write .",
+    "format": "biome format --write ."
   },
   "dependencies": {
-    "@vercel/connect": "^0.2.2",
-    "ai": "7.0.0-beta.178",
-    "eve": "^0.11.6",
-    "zod": "4.4.3"
+    "@vercel/connect": "^2.9.6",
+    "ai": "^7.0.183",
+    "eve": "^1.5.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/node": "24.x",
-    "@typescript/native-preview": "7.0.0-dev.20260523.1"
-  },
-  "overrides": {
-    "ai": "7.0.0-beta.178"
-  },
-  "resolutions": {
-    "ai": "7.0.0-beta.178"
-  },
-  "engines": {
-    "node": "24.x"
+    "@biomejs/biome": "^2.6.9",
+    "@types/node": "^25.0.0",
+    "@typescript/native-preview": "latest"
   }
 }

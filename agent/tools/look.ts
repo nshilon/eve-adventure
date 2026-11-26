@@ -1,8 +1,8 @@
 import { defineTool } from "eve/tools";
 import { z } from "zod";
 import { world } from "../lib/world/definition.js";
-import { getState } from "../lib/world/store.js";
 import { look } from "../lib/world/engine.js";
+import { getState } from "../lib/world/store.js";
 
 export default defineTool({
   description:

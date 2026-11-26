@@ -1,8 +1,8 @@
 import { defineTool } from "eve/tools";
 import { z } from "zod";
 import { world } from "../lib/world/definition.js";
-import { getState, applyState } from "../lib/world/store.js";
-import { move, look } from "../lib/world/engine.js";
+import { look, move } from "../lib/world/engine.js";
+import { applyState, getState } from "../lib/world/store.js";
 
 export default defineTool({
   description:
@@ -15,7 +15,7 @@ export default defineTool({
     if (result.ok) {
       applyState(result.state);
       const lookResult = look(world, result.state);
-      return { ok: true, facts: result.facts + "\n" + lookResult.facts };
+      return { ok: true, facts: `${result.facts}\n${lookResult.facts}` };
     }
     return { ok: result.ok, facts: result.facts };
   },
