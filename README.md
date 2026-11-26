@@ -1,21 +1,24 @@
 # eve-adventure
 
-A voiced text adventure game built with **[eve 1.5](https://github.com/vercel/eve)**, **Bun**, **Biome**, **System 1 decision routing**, and **Ollama Phonon speech synthesis**. Play in your browser via the **Web Channel**, in your terminal via the eve TUI, or in **Slack**.
+An interactive 3D voiced text adventure game built with **[eve 1.5](https://github.com/vercel/eve)**, **Three.js + WebGPU**, **Bun**, **Biome**, **System 1 decision routing**, and **Ollama Phonon / Web Speech API** synthesis — with full **English (LTR)** and **Hebrew (`עברית`, RTL)** support.
+
+Play in your browser via the **Web Channel**, in your terminal via the eve TUI, or in **Slack**.
 
 ---
 
 ## Highlights
 
-- **Local Ollama or Remote Google Gemini via `.env`** — Switch globally (`MODEL_PROVIDER=ollama` or `MODEL_PROVIDER=gemini`) or mix providers per role (e.g. local System 1 decisions + remote Gemini storytelling).
-- **System 1 Decision Routing (`eve/models` `auto()` & `eve/ai` `decide()`)** — Uses Ollama's native `/v1/systemone` endpoint (`nimble:latest` / `pplx-decider:27b`) or Gemini Flash-Lite (`gemini-3.5-flash-lite`) for instant, zero-output-token routing:
-  - Routine dungeon verbs (`look`, `move`, `take`, `inventory`, `unlock`) route to the low-latency **Fast** model (`gemma4:e4b-mlx` / `gemini-3.5-flash-lite`) with reasoning disabled.
-  - Storytelling, puzzles, and NPC encounters route to the expressive **Chat** model (`gemma4:12b-mlx` / `gemini-3.8-flash`).
-  - Character interactions (`talk_to_hermit`) and item risk checks (`use`) also run quick System 1 classifications.
-- **Personalized Character Voices with Ollama Phonon (`phonon:latest`)** — Every speaker has a distinct RPG voice configurable via `.env` or live in the Web UI:
-  - **Dungeon Master**: `Master Aldric`
-  - **The Hermit**: `Old Mortlake`
-- **Interactive Web Channel (`eveVite` + `useEveAgent`)** — Atmospheric dungeon chronicle UI with streaming DM narration, distinct character dialogue cards, sequential auto-voice playback, live World Map HUD, Human-in-the-Loop approval cards, and real-time System 1 routing visibility.
-- **Deterministic World Engine & Durable State** — Rooms, doors, inventory, and NPC holdings live in pure TypeScript (`agent/lib/world/`) persisted across turns via eve's `defineState()`.
+- **Interactive Animated 3D Scene (Three.js + WebGPU)** — Real-time 3D dioramas for all three rooms (**A Mossy Clearing**, **The Abandoned Cottage**, and **The Cellar**) rendered via `three/webgpu` (`WebGPURenderer`) with automatic WebGL2 fallback:
+  - **Animated Characters**: Articulated **Hermit** (breathing cloak, glancing/nodding head, blinking eyes, talking beard bob, swinging lantern, circling moth, audio-reactive rune rings, and removable belt key) plus an orbiting **Dungeon Master Spirit Wisp** that flares during narration.
+  - **Living Environments**: Swaying birch trees, rotating ground mist, chimney smoke puffs, dancing fireflies, hanging draft-swayed lantern, swirling potion orbs, smoothly hinged lockable trapdoor, flickering cellar torches with rising embers, dripping water ripples, and a glinting coin hoard.
+  - **Click-to-Act & Deterministic Sync**: Every world tool returns the deterministic `GameState` snapshot; items, padlocks, keys, and doors update immediately in 3D, and clicking any interactive object sends the corresponding command to the agent.
+- **Local Ollama or Remote Google Gemini via `.env`** — Switch globally (`MODEL_PROVIDER=ollama` or `MODEL_PROVIDER=gemini`) or mix providers per role (e.g., local System 1 decisions + remote Gemini storytelling).
+- **System 1 Decision Routing (`eve/models` `auto()` & `eve/ai` `decide()`)** — Uses Ollama's native `/v1/systemone` endpoint (`nimble:latest` / `pplx-decider:27b`) or Gemini Flash-Lite (`gemini-3.5-flash-lite`) for fast turn routing, Hermit speech intent assessment, and item safety checks.
+- **Dual Speech Engines + Mute Option** — Configure in the **Settings** modal or top bar:
+  - **Ollama Phonon (`phonon:latest`)**: Personalized local RPG voices (`Master Aldric` for the Dungeon Master, `Old Mortlake` for the Hermit, plus 18+ built-in fantasy voices).
+  - **Web Speech API (`window.speechSynthesis`)**: Zero-dependency browser TTS with per-character voice selection, rate & pitch sliders, `he-IL` Hebrew voice selection, and optional automatic fallback when Ollama is offline.
+  - **Disabled / Muted**: Instant speech mute in the UI or server-wide via `SPEECH_ENABLED=false`.
+- **English (LTR) & Hebrew (`עברית`, RTL) Localization** — Switch language inside **Settings** to update UI direction, 3D hover tooltips, quick actions, browser TTS language (`he-IL`), and Dungeon Master / Hermit narration via eve's `clientContext`.
 
 ---
 
@@ -28,7 +31,7 @@ A voiced text adventure game built with **[eve 1.5](https://github.com/vercel/ev
 ├── index.html                      # Web Channel entry
 ├── agent/
 │   ├── agent.ts                    # Root Dungeon Master with System 1 auto() routing
-│   ├── instructions.md             # Dungeon Master system prompt
+│   ├── instructions.md             # Dungeon Master system prompt (English & Hebrew aware)
 │   ├── channels/
 │   │   ├── adventure.ts            # Custom /eve/v1/adventure/{config,speak} channel
 │   │   ├── eve.ts                  # Default HTTP session channel
@@ -48,11 +51,18 @@ A voiced text adventure game built with **[eve 1.5](https://github.com/vercel/ev
 │       └── use.ts                  # HITL approval gate (potion + System 1 risk check)
 ├── web/
 │   ├── App.tsx                     # React 19 + useEveAgent interactive adventure UI
-│   ├── useSpeechQueue.ts           # Sequential multi-character Phonon audio playback queue
-│   ├── styles.css                  # Dark-fantasy chronicle styling
-│   └── types.ts
+│   ├── AdventureCanvas.tsx         # Interactive 3D stage wrapper + hover tooltips
+│   ├── SettingsModal.tsx           # Tabbed Settings view (Language, Speech, 3D Scene, Models)
+│   ├── settings.ts                 # Persistent user settings store
+│   ├── i18n.ts                     # English (LTR) & Hebrew (RTL) localization dictionary
+│   ├── useSpeechQueue.ts           # Sequential Ollama Phonon & Web Speech API playback queue
+│   ├── styles.css                  # Dark-fantasy LTR/RTL styling
+│   └── scene/
+│       ├── AdventureScene.ts       # Three.js WebGPURenderer controller, raycaster & animations
+│       ├── rooms.ts                # Procedural 3D Clearing, Cottage, Cellar, Hermit & DM Wisp
+│       └── textures.ts             # Offline procedural PBR CanvasTextures
 └── tests/
-    └── adventure.test.ts           # Bun test suite (world engine, models, voices)
+    └── adventure.test.ts           # Bun test suite (world engine, models, voices, i18n)
 ```
 
 ---
@@ -71,6 +81,7 @@ A voiced text adventure game built with **[eve 1.5](https://github.com/vercel/ev
   ollama pull phonon:latest
   OLLAMA_CONTEXT_LENGTH=64000 ollama serve
   ```
+
 - **Remote mode (`MODEL_PROVIDER=gemini`)**: a Google AI API key in `GOOGLE_GENERATIVE_AI_API_KEY` (or `GEMINI_API_KEY`).
 
 ### Install & Configure
@@ -80,15 +91,13 @@ bun install
 cp .env.example .env
 ```
 
-Edit `.env` to choose `MODEL_PROVIDER=ollama` or `MODEL_PROVIDER=gemini`, customize model tiers (`SYSTEM1`, `FAST`, `CHAT`, `CHARACTER`), or pick any voice from `ollama show phonon`.
-
 ### Play in the Web Channel (Recommended)
 
 ```bash
 bun run web
 ```
 
-Opens the voiced Dungeon Chronicle UI at `http://localhost:5173`. `eveVite()` automatically starts the eve agent server and proxies `/eve/v1/*` (including `/eve/v1/adventure/speak`).
+Opens the interactive 3D WebGPU Dungeon Chronicle at `http://localhost:5173`. Click **Settings** in the top bar to switch between **English** and **עברית (RTL)**, choose **Ollama Phonon**, **Web Speech API**, or **Disabled**, tune character voices, toggle 3D animations, or switch graphics backends.
 
 ### Play in the Terminal (eve TUI)
 
@@ -102,7 +111,7 @@ bun run dev
 
 | Command             | Description                                          |
 | ------------------- | ---------------------------------------------------- |
-| `bun run web`       | Launch Vite + `eveVite()` voiced Web Channel UI      |
+| `bun run web`       | Launch Vite + `eveVite()` interactive 3D Web Channel |
 | `bun run web:build` | Build production Web Channel bundle                  |
 | `bun run dev`       | Start eve dev server with native terminal TUI        |
 | `bun run build`     | Build standalone eve agent output                    |
