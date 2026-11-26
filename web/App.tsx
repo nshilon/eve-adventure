@@ -9,6 +9,9 @@ import {
   useRef,
   useState,
 } from "react";
+import { AdventureCanvas } from "./AdventureCanvas.js";
+import type { SceneWorldState } from "./scene/AdventureScene.js";
+import type { RoomId } from "./scene/rooms.js";
 import type {
   AdventureConfig,
   HermitToolOutput,
@@ -17,11 +20,33 @@ import type {
 import { useSpeechQueue } from "./useSpeechQueue.js";
 
 const STORAGE_KEY = "eve-adventure.session.v1";
+const SPEECH_PREF_KEY = "eve-adventure.speech-enabled.v1";
 
 interface SavedSession {
   events?: readonly SessionStreamEvent[];
   session?: ClientSessionState;
 }
+
+interface WorldStateSnapshot {
+  location?: string;
+  inventory?: string[];
+  itemLocations?: Record<string, string>;
+  doors?: Record<string, { locked: boolean }>;
+  npcHolds?: Record<string, string[]>;
+  flags?: Record<string, boolean>;
+}
+
+const ROOM_DISPLAY_NAMES: Record<RoomId, string> = {
+  clearing: "A Mossy Clearing",
+  cottage: "The Abandoned Cottage",
+  cellar: "The Cellar",
+};
+
+const ITEM_DISPLAY_NAMES: Record<string, string> = {
+  potion: "unlabeled potion",
+  hoard: "small hoard of coins",
+  rusty_key: "rusty key",
+};
 
 function loadSavedSession(): SavedSession {
   try {
@@ -30,6 +55,16 @@ function loadSavedSession(): SavedSession {
     return JSON.parse(raw) as SavedSession;
   } catch {
     return {};
+  }
+}
+
+function loadSpeechEnabledPref(): boolean {
+  try {
+    const raw = localStorage.getItem(SPEECH_PREF_KEY);
+    if (raw === null) return true;
+    return raw !== "false";
+  } catch {
+    return true;
   }
 }
 
@@ -52,42 +87,62 @@ function extractFacts(output: unknown): string | null {
   return null;
 }
 
+function extractStateSnapshot(output: unknown): WorldStateSnapshot | null {
+  if (
+    typeof output === "object" &&
+    output !== null &&
+    typeof (output as { state?: unknown }).state === "object" &&
+    (output as { state?: unknown }).state !== null
+  ) {
+    return (output as { state: WorldStateSnapshot }).state;
+  }
+  return null;
+}
+
+function normalizeRoomId(value: string | undefined): RoomId {
+  const lower = (value ?? "").toLowerCase();
+  if (lower.includes("cellar")) return "cellar";
+  if (lower.includes("cottage")) return "cottage";
+  return "clearing";
+}
+
 interface DerivedWorldHud {
   roomName: string;
-  roomId: string;
+  roomId: RoomId;
   exits: string[];
   itemsHere: string[];
   charactersHere: string[];
   inventory: string[];
   trapdoorUnlocked: boolean;
+  sceneState: SceneWorldState;
 }
 
 function deriveWorldHud(messages: readonly EveMessage[]): DerivedWorldHud {
   let roomName = "A Mossy Clearing";
-  let roomId = "clearing";
+  let roomId: RoomId = "clearing";
   let exits: string[] = ["east"];
   let itemsHere: string[] = [];
   let charactersHere: string[] = ["the hermit"];
   const inventorySet = new Set<string>();
   let trapdoorUnlocked = false;
-
-  const parseRoomId = (name: string): string => {
-    const lower = name.toLowerCase();
-    if (lower.includes("cellar")) return "cellar";
-    if (lower.includes("cottage")) return "cottage";
-    return "clearing";
-  };
+  let latestSnapshot: WorldStateSnapshot | null = null;
 
   for (const msg of messages) {
     for (const part of msg.parts) {
       if (part.type !== "tool" || part.state !== "completed") continue;
+
+      const snapshot = extractStateSnapshot(part.output);
+      if (snapshot) {
+        latestSnapshot = snapshot;
+      }
+
       const facts = extractFacts(part.output);
       if (!facts) continue;
 
       const roomMatch = facts.match(/^room:\s*(.+)$/m);
       if (roomMatch) {
         roomName = roomMatch[1].trim();
-        roomId = parseRoomId(roomName);
+        roomId = normalizeRoomId(roomName);
       }
 
       const exitsMatch = facts.match(/^exits:\s*(.+)$/m);
@@ -138,14 +193,54 @@ function deriveWorldHud(messages: readonly EveMessage[]): DerivedWorldHud {
     }
   }
 
+  // Prefer deterministic WorldStateSnapshot when returned by tools
+  if (latestSnapshot) {
+    roomId = normalizeRoomId(latestSnapshot.location);
+    roomName = ROOM_DISPLAY_NAMES[roomId];
+    trapdoorUnlocked = latestSnapshot.doors?.trapdoor?.locked === false;
+    if (Array.isArray(latestSnapshot.inventory)) {
+      inventorySet.clear();
+      for (const id of latestSnapshot.inventory) {
+        inventorySet.add(ITEM_DISPLAY_NAMES[id] ?? id);
+      }
+    }
+    exits =
+      roomId === "clearing"
+        ? ["east"]
+        : roomId === "cottage"
+          ? ["west", "down"]
+          : ["up"];
+    charactersHere = roomId === "clearing" ? ["the hermit"] : [];
+  }
+
+  const inventory = [...inventorySet];
+  const hermitHasKey = latestSnapshot?.npcHolds?.hermit
+    ? latestSnapshot.npcHolds.hermit.includes("rusty_key")
+    : !inventory.some((i) => i.includes("key"));
+  const potionInCottage = latestSnapshot?.itemLocations
+    ? latestSnapshot.itemLocations.potion === "cottage"
+    : !inventory.some((i) => i.includes("potion"));
+  const hoardInCellar = latestSnapshot?.itemLocations
+    ? latestSnapshot.itemLocations.hoard === "cellar"
+    : !inventory.some((i) => i.includes("hoard") || i.includes("coin"));
+  const potionDrunk = latestSnapshot?.flags?.potion_drunk === true;
+
   return {
     roomName,
     roomId,
     exits,
     itemsHere,
     charactersHere,
-    inventory: [...inventorySet],
+    inventory,
     trapdoorUnlocked,
+    sceneState: {
+      location: roomId,
+      hermitHasKey,
+      potionInCottage,
+      hoardInCellar,
+      trapdoorLocked: !trapdoorUnlocked,
+      potionDrunk,
+    },
   };
 }
 
@@ -175,12 +270,16 @@ const QUICK_ACTIONS = [
   { label: "Go east", command: "go east" },
   { label: "Go west", command: "go west" },
   { label: "Go down", command: "go down" },
+  { label: "Go up", command: "go up" },
 ];
 
 export function App() {
   const [saved] = useState<SavedSession>(() => loadSavedSession());
   const [config, setConfig] = useState<AdventureConfig | null>(null);
   const [input, setInput] = useState("");
+  const [speechEnabled, setSpeechEnabled] = useState<boolean>(() =>
+    loadSpeechEnabledPref(),
+  );
   const [autoSpeak, setAutoSpeak] = useState(true);
   const [voiceOverrides, setVoiceOverrides] = useState<Record<string, string>>(
     {},
@@ -189,6 +288,8 @@ export function App() {
   const feedEndRef = useRef<HTMLDivElement | null>(null);
 
   const speech = useSpeechQueue(voiceOverrides);
+  const serverSpeechAllowed = config ? config.speech.enabled : true;
+  const effectiveSpeechEnabled = speechEnabled && serverSpeechAllowed;
 
   useEffect(() => {
     let active = true;
@@ -197,7 +298,6 @@ export function App() {
       .then((data: AdventureConfig | null) => {
         if (!active || !data) return;
         setConfig(data);
-        setAutoSpeak(data.speech.enabled);
         const defaults: Record<string, string> = {};
         for (const char of data.speech.characters) {
           defaults[char.id] = char.voice;
@@ -211,6 +311,21 @@ export function App() {
       active = false;
     };
   }, []);
+
+  const toggleSpeechEnabled = useCallback(() => {
+    setSpeechEnabled((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(SPEECH_PREF_KEY, String(next));
+      } catch {
+        // Ignore storage errors.
+      }
+      if (!next) {
+        speech.stop();
+      }
+      return next;
+    });
+  }, [speech]);
 
   const agent = useEveAgent({
     initialEvents: saved.events ?? [],
@@ -247,15 +362,15 @@ export function App() {
     }
   }, [agent.messages, saved.events]);
 
-  // Auto-speak completed character lines and Dungeon Master narration as each turn finishes.
+  // Auto-speak completed character lines and Dungeon Master narration when speech is enabled.
   useEffect(() => {
-    if (!autoSpeak || agent.status !== "idle") return;
+    if (!effectiveSpeechEnabled || !autoSpeak || agent.status !== "idle")
+      return;
     const queue: SpeechRequestItem[] = [];
 
     for (const msg of agent.messages) {
       if (msg.role !== "assistant") continue;
 
-      // 1. Character lines from NPC tools first (in each character's own voice).
       for (const part of msg.parts) {
         if (
           part.type === "tool" &&
@@ -274,7 +389,6 @@ export function App() {
         }
       }
 
-      // 2. Dungeon Master narration in Master Aldric's voice.
       if (!spokenIdsRef.current.has(msg.id)) {
         const text = msg.parts
           .filter((p) => p.type === "text")
@@ -296,7 +410,13 @@ export function App() {
     if (queue.length > 0) {
       speech.enqueue(queue);
     }
-  }, [agent.messages, agent.status, autoSpeak, speech.enqueue]);
+  }, [
+    agent.messages,
+    agent.status,
+    autoSpeak,
+    effectiveSpeechEnabled,
+    speech.enqueue,
+  ]);
 
   // Auto-scroll chronicle smoothly on new messages.
   const messageCount = agent.messages.length;
@@ -312,6 +432,13 @@ export function App() {
   const lastModelId = useMemo(
     () => extractLastResolvedModel(agent.events),
     [agent.events],
+  );
+  const sceneSpeechState = useMemo(
+    () => ({
+      activeSpeaker: effectiveSpeechEnabled ? speech.activeSpeaker : null,
+      isPlaying: effectiveSpeechEnabled && speech.isPlaying,
+    }),
+    [effectiveSpeechEnabled, speech.activeSpeaker, speech.isPlaying],
   );
 
   const pendingApprovals = useMemo(
@@ -357,6 +484,7 @@ export function App() {
   };
 
   const speakNow = (item: SpeechRequestItem) => {
+    if (!effectiveSpeechEnabled) return;
     if (
       speech.activeItemId === item.id &&
       (speech.isPlaying || speech.isLoading)
@@ -396,27 +524,33 @@ export function App() {
                 <div className="speaker-name">
                   {output.speakerName ?? "The Hermit"}
                 </div>
-                <div className="speaker-voice">Voice: {hermitVoice}</div>
+                <div className="speaker-voice">
+                  {effectiveSpeechEnabled
+                    ? `Voice: ${hermitVoice}`
+                    : "Speech muted"}
+                </div>
               </div>
             </div>
-            <button
-              className={`voice-btn ${isActive ? "active" : ""}`}
-              onClick={() =>
-                speakNow({
-                  id: part.callId,
-                  speaker: "hermit",
-                  speakerName: output.speakerName ?? "The Hermit",
-                  text: output.line,
-                })
-              }
-              type="button"
-            >
-              {isActive && speech.isLoading
-                ? "Synthesizing..."
-                : isActive && speech.isPlaying
-                  ? "Stop"
-                  : "Speak"}
-            </button>
+            {effectiveSpeechEnabled ? (
+              <button
+                className={`voice-btn ${isActive ? "active" : ""}`}
+                onClick={() =>
+                  speakNow({
+                    id: part.callId,
+                    speaker: "hermit",
+                    speakerName: output.speakerName ?? "The Hermit",
+                    text: output.line,
+                  })
+                }
+                type="button"
+              >
+                {isActive && speech.isLoading
+                  ? "Synthesizing..."
+                  : isActive && speech.isPlaying
+                    ? "Stop"
+                    : "Speak"}
+              </button>
+            ) : null}
           </div>
           <blockquote className="npc-quote">"{output.line}"</blockquote>
           <div className="npc-badges">
@@ -452,12 +586,12 @@ export function App() {
           <div>
             <h1>Eve Adventure</h1>
             <p className="subtitle">
-              Voiced Dungeon Chronicle · eve 1.5 + System 1 + Ollama Phonon
+              Interactive WebGPU 3D Dungeon · eve 1.5 + System 1 + Ollama Phonon
             </p>
           </div>
         </div>
         <div className="topbar-actions">
-          {speech.activeSpeaker ? (
+          {effectiveSpeechEnabled && speech.activeSpeaker ? (
             <div className="now-speaking">
               <span className="eq-bars" aria-hidden="true">
                 <i />
@@ -473,11 +607,17 @@ export function App() {
             </div>
           ) : null}
           <button
-            className={`toggle-btn ${autoSpeak ? "on" : ""}`}
-            onClick={() => setAutoSpeak((v) => !v)}
+            className={`toggle-btn ${effectiveSpeechEnabled ? "on" : "muted-toggle"}`}
+            disabled={!serverSpeechAllowed}
+            onClick={toggleSpeechEnabled}
+            title={
+              serverSpeechAllowed
+                ? "Toggle all speech synthesis on or off"
+                : "Disabled on server via SPEECH_ENABLED=false"
+            }
             type="button"
           >
-            Auto-Speak: {autoSpeak ? "ON" : "OFF"}
+            Speech: {effectiveSpeechEnabled ? "ON" : "OFF"}
           </button>
           <button
             className="ghost-btn"
@@ -491,196 +631,215 @@ export function App() {
       </header>
 
       <main className="layout">
-        <section className="chronicle">
-          <div className="feed">
-            {agent.messages.length === 0 ? (
-              <div className="welcome-card">
-                <p className="eyebrow">A Mossy Clearing</p>
-                <h2>Begin Your Descent</h2>
-                <p>
-                  Every room, door, and item is governed by a deterministic
-                  world engine. Every character speaks through their own
-                  isolated agent and personalized Ollama Phonon voice.
-                </p>
-                <div className="welcome-starters">
-                  <button
-                    className="primary-btn"
-                    onClick={() => sendCommand("Look around")}
-                    type="button"
-                  >
-                    Look Around
-                  </button>
-                  <button
-                    className="secondary-btn"
-                    onClick={() =>
-                      sendCommand(
-                        "Greet the hermit and ask him about the cottage.",
-                      )
-                    }
-                    type="button"
-                  >
-                    Speak to the Hermit
-                  </button>
-                </div>
-              </div>
-            ) : null}
+        <section className="main-stage">
+          <AdventureCanvas
+            disabled={isResuming}
+            onAction={sendCommand}
+            roomName={worldHud.roomName}
+            speechState={sceneSpeechState}
+            worldState={worldHud.sceneState}
+          />
 
-            {agent.messages.map((message) => {
-              if (message.role === "user") {
-                const text = message.parts
-                  .filter((p) => p.type === "text")
-                  .map((p) => p.text)
-                  .join("\n");
-                return (
-                  <article className="msg user" key={message.id}>
-                    <div className="user-bubble">{text}</div>
-                  </article>
-                );
-              }
-
-              const textParts = message.parts.filter((p) => p.type === "text");
-              const toolParts = message.parts.filter((p) => p.type === "tool");
-              const combinedText = textParts
-                .map((p) => p.text)
-                .join("\n")
-                .trim();
-              const isSpeakingDm = speech.activeItemId === message.id;
-
-              return (
-                <article className="msg assistant" key={message.id}>
-                  {toolParts.length > 0 ? (
-                    <div className="tool-stack">
-                      {toolParts.map((part) => renderToolPart(part))}
-                    </div>
-                  ) : null}
-
-                  {combinedText.length > 0 ? (
-                    <div className="dm-card">
-                      <div className="dm-header">
-                        <div className="speaker-meta">
-                          <span className="speaker-sigil dm">DM</span>
-                          <div>
-                            <div className="speaker-name">Dungeon Master</div>
-                            <div className="speaker-voice">
-                              Voice: {narratorVoice}
-                            </div>
-                          </div>
-                        </div>
-                        <button
-                          className={`voice-btn ${isSpeakingDm ? "active" : ""}`}
-                          onClick={() =>
-                            speakNow({
-                              id: message.id,
-                              speaker: "narrator",
-                              speakerName: "Dungeon Master",
-                              text: combinedText,
-                            })
-                          }
-                          type="button"
-                        >
-                          {isSpeakingDm && speech.isLoading
-                            ? "Synthesizing..."
-                            : isSpeakingDm && speech.isPlaying
-                              ? "Stop"
-                              : "Speak"}
-                        </button>
-                      </div>
-                      <div className="dm-prose">
-                        {textParts.map((part, idx) => (
-                          <p key={part.id ?? idx}>{part.text}</p>
-                        ))}
-                      </div>
-                    </div>
-                  ) : null}
-                </article>
-              );
-            })}
-
-            {pendingApprovals.map(({ interactionId, request }) => (
-              <div className="approval-card" key={interactionId}>
-                <div className="approval-eyebrow">Human-in-the-Loop Gate</div>
-                <p className="approval-prompt">{request.prompt}</p>
-                <div className="approval-actions">
-                  {(request.options ?? []).map((option) => (
+          <div className="chronicle">
+            <div className="feed">
+              {agent.messages.length === 0 ? (
+                <div className="welcome-card">
+                  <p className="eyebrow">A Mossy Clearing</p>
+                  <h2>Explore the World Above & Below</h2>
+                  <p>
+                    Click characters, doors, potions, or treasure directly in
+                    the 3D WebGPU scene above — or type your own commands below.
+                  </p>
+                  <div className="welcome-starters">
                     <button
-                      className={
-                        option.id === "approve"
-                          ? "primary-btn"
-                          : "secondary-btn"
-                      }
-                      disabled={isResuming}
-                      key={option.id}
+                      className="primary-btn"
+                      onClick={() => sendCommand("Look around")}
+                      type="button"
+                    >
+                      Look Around
+                    </button>
+                    <button
+                      className="secondary-btn"
                       onClick={() =>
-                        void agent.respond([
-                          { interactionId, optionId: option.id },
-                        ])
+                        sendCommand(
+                          "Greet the hermit and ask him about the cottage.",
+                        )
                       }
                       type="button"
                     >
-                      {option.label}
+                      Speak to the Hermit
                     </button>
-                  ))}
+                  </div>
                 </div>
-              </div>
-            ))}
-
-            {isBusy ? (
-              <div className="status-pill">
-                <span className="pulse-dot" />
-                The Dungeon Master weighs your action...
-              </div>
-            ) : null}
-
-            {agent.error ? (
-              <div className="error-banner">{agent.error.message}</div>
-            ) : null}
-
-            {speech.error ? (
-              <div className="error-banner subtle">Speech: {speech.error}</div>
-            ) : null}
-
-            <div ref={feedEndRef} />
-          </div>
-
-          <div className="composer-area">
-            <div className="quick-bar">
-              {QUICK_ACTIONS.map((action) => (
-                <button
-                  className="quick-chip"
-                  disabled={isResuming}
-                  key={action.label}
-                  onClick={() => sendCommand(action.command)}
-                  type="button"
-                >
-                  {action.label}
-                </button>
-              ))}
-            </div>
-            <form className="composer" onSubmit={handleSubmit}>
-              <input
-                aria-label="Adventure command"
-                disabled={isResuming}
-                onChange={(e) => setInput(e.target.value)}
-                placeholder="What do you do? (e.g. 'ask the hermit about the cellar', 'unlock trapdoor')"
-                value={input}
-              />
-              {hasActiveTurn ? (
-                <button
-                  className="secondary-btn"
-                  onClick={() => void agent.cancel()}
-                  type="button"
-                >
-                  Cancel
-                </button>
               ) : null}
-              <button
-                className="primary-btn"
-                disabled={isResuming || input.trim().length === 0}
-                type="submit"
-              >
-                Act
-              </button>
-            </form>
+
+              {agent.messages.map((message) => {
+                if (message.role === "user") {
+                  const text = message.parts
+                    .filter((p) => p.type === "text")
+                    .map((p) => p.text)
+                    .join("\n");
+                  return (
+                    <article className="msg user" key={message.id}>
+                      <div className="user-bubble">{text}</div>
+                    </article>
+                  );
+                }
+
+                const textParts = message.parts.filter(
+                  (p) => p.type === "text",
+                );
+                const toolParts = message.parts.filter(
+                  (p) => p.type === "tool",
+                );
+                const combinedText = textParts
+                  .map((p) => p.text)
+                  .join("\n")
+                  .trim();
+                const isSpeakingDm = speech.activeItemId === message.id;
+
+                return (
+                  <article className="msg assistant" key={message.id}>
+                    {toolParts.length > 0 ? (
+                      <div className="tool-stack">
+                        {toolParts.map((part) => renderToolPart(part))}
+                      </div>
+                    ) : null}
+
+                    {combinedText.length > 0 ? (
+                      <div className="dm-card">
+                        <div className="dm-header">
+                          <div className="speaker-meta">
+                            <span className="speaker-sigil dm">DM</span>
+                            <div>
+                              <div className="speaker-name">Dungeon Master</div>
+                              <div className="speaker-voice">
+                                {effectiveSpeechEnabled
+                                  ? `Voice: ${narratorVoice}`
+                                  : "Speech muted"}
+                              </div>
+                            </div>
+                          </div>
+                          {effectiveSpeechEnabled ? (
+                            <button
+                              className={`voice-btn ${isSpeakingDm ? "active" : ""}`}
+                              onClick={() =>
+                                speakNow({
+                                  id: message.id,
+                                  speaker: "narrator",
+                                  speakerName: "Dungeon Master",
+                                  text: combinedText,
+                                })
+                              }
+                              type="button"
+                            >
+                              {isSpeakingDm && speech.isLoading
+                                ? "Synthesizing..."
+                                : isSpeakingDm && speech.isPlaying
+                                  ? "Stop"
+                                  : "Speak"}
+                            </button>
+                          ) : null}
+                        </div>
+                        <div className="dm-prose">
+                          {textParts.map((part, idx) => (
+                            <p key={part.id ?? idx}>{part.text}</p>
+                          ))}
+                        </div>
+                      </div>
+                    ) : null}
+                  </article>
+                );
+              })}
+
+              {pendingApprovals.map(({ interactionId, request }) => (
+                <div className="approval-card" key={interactionId}>
+                  <div className="approval-eyebrow">Human-in-the-Loop Gate</div>
+                  <p className="approval-prompt">{request.prompt}</p>
+                  <div className="approval-actions">
+                    {(request.options ?? []).map((option) => (
+                      <button
+                        className={
+                          option.id === "approve"
+                            ? "primary-btn"
+                            : "secondary-btn"
+                        }
+                        disabled={isResuming}
+                        key={option.id}
+                        onClick={() =>
+                          void agent.respond([
+                            { interactionId, optionId: option.id },
+                          ])
+                        }
+                        type="button"
+                      >
+                        {option.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ))}
+
+              {isBusy ? (
+                <div className="status-pill">
+                  <span className="pulse-dot" />
+                  The Dungeon Master weighs your action...
+                </div>
+              ) : null}
+
+              {agent.error ? (
+                <div className="error-banner">{agent.error.message}</div>
+              ) : null}
+
+              {effectiveSpeechEnabled && speech.error ? (
+                <div className="error-banner subtle">
+                  Speech: {speech.error}
+                </div>
+              ) : null}
+
+              <div ref={feedEndRef} />
+            </div>
+
+            <div className="composer-area">
+              <div className="quick-bar">
+                {QUICK_ACTIONS.map((action) => (
+                  <button
+                    className="quick-chip"
+                    disabled={isResuming}
+                    key={action.label}
+                    onClick={() => sendCommand(action.command)}
+                    type="button"
+                  >
+                    {action.label}
+                  </button>
+                ))}
+              </div>
+              <form className="composer" onSubmit={handleSubmit}>
+                <input
+                  aria-label="Adventure command"
+                  disabled={isResuming}
+                  onChange={(e) => setInput(e.target.value)}
+                  placeholder="What do you do? (or click objects directly in the 3D scene)"
+                  value={input}
+                />
+                {hasActiveTurn ? (
+                  <button
+                    className="secondary-btn"
+                    onClick={() => void agent.cancel()}
+                    type="button"
+                  >
+                    Cancel
+                  </button>
+                ) : null}
+                <button
+                  className="primary-btn"
+                  disabled={isResuming || input.trim().length === 0}
+                  type="submit"
+                >
+                  Act
+                </button>
+              </form>
+            </div>
           </div>
         </section>
 
@@ -732,77 +891,98 @@ export function App() {
           </div>
 
           <div className="hud-card">
-            <h3>Character Voices (Phonon)</h3>
-            <div className="voice-row">
-              <label htmlFor="voice-narrator">Dungeon Master</label>
-              <div className="voice-controls">
-                <select
-                  id="voice-narrator"
-                  onChange={(e) =>
-                    setVoiceOverrides((prev) => ({
-                      ...prev,
-                      narrator: e.target.value,
-                    }))
-                  }
-                  value={narratorVoice}
-                >
-                  {availableVoices.map((voice) => (
-                    <option key={voice} value={voice}>
-                      {voice}
-                    </option>
-                  ))}
-                </select>
+            <div className="hud-card-header">
+              <h3>Character Voices (Phonon)</h3>
+              {effectiveSpeechEnabled ? (
                 <button
-                  className="ghost-btn"
-                  onClick={() =>
-                    speakNow({
-                      id: "preview-narrator",
-                      speaker: "narrator",
-                      speakerName: "Dungeon Master",
-                      text: "Birch trees lean over damp stones. A quiet cottage waits to the east.",
-                    })
-                  }
+                  className={`mini-toggle ${autoSpeak ? "on" : ""}`}
+                  onClick={() => setAutoSpeak((v) => !v)}
                   type="button"
                 >
-                  Test
+                  Auto: {autoSpeak ? "ON" : "OFF"}
                 </button>
-              </div>
+              ) : null}
             </div>
-            <div className="voice-row">
-              <label htmlFor="voice-hermit">The Hermit</label>
-              <div className="voice-controls">
-                <select
-                  id="voice-hermit"
-                  onChange={(e) =>
-                    setVoiceOverrides((prev) => ({
-                      ...prev,
-                      hermit: e.target.value,
-                    }))
-                  }
-                  value={hermitVoice}
-                >
-                  {availableVoices.map((voice) => (
-                    <option key={voice} value={voice}>
-                      {voice}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  className="ghost-btn"
-                  onClick={() =>
-                    speakNow({
-                      id: "preview-hermit",
-                      speaker: "hermit",
-                      speakerName: "The Hermit",
-                      text: "Forty years by these stones, and travelers still ask the wrong questions.",
-                    })
-                  }
-                  type="button"
-                >
-                  Test
-                </button>
-              </div>
-            </div>
+            {!effectiveSpeechEnabled ? (
+              <p className="muted">
+                {serverSpeechAllowed
+                  ? "Speech is muted. Click Speech: OFF in the top bar to enable voices."
+                  : "Speech is disabled on the server (SPEECH_ENABLED=false in .env)."}
+              </p>
+            ) : (
+              <>
+                <div className="voice-row">
+                  <label htmlFor="voice-narrator">Dungeon Master</label>
+                  <div className="voice-controls">
+                    <select
+                      id="voice-narrator"
+                      onChange={(e) =>
+                        setVoiceOverrides((prev) => ({
+                          ...prev,
+                          narrator: e.target.value,
+                        }))
+                      }
+                      value={narratorVoice}
+                    >
+                      {availableVoices.map((voice) => (
+                        <option key={voice} value={voice}>
+                          {voice}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      className="ghost-btn"
+                      onClick={() =>
+                        speakNow({
+                          id: "preview-narrator",
+                          speaker: "narrator",
+                          speakerName: "Dungeon Master",
+                          text: "Birch trees lean over damp stones. A quiet cottage waits to the east.",
+                        })
+                      }
+                      type="button"
+                    >
+                      Test
+                    </button>
+                  </div>
+                </div>
+                <div className="voice-row">
+                  <label htmlFor="voice-hermit">The Hermit</label>
+                  <div className="voice-controls">
+                    <select
+                      id="voice-hermit"
+                      onChange={(e) =>
+                        setVoiceOverrides((prev) => ({
+                          ...prev,
+                          hermit: e.target.value,
+                        }))
+                      }
+                      value={hermitVoice}
+                    >
+                      {availableVoices.map((voice) => (
+                        <option key={voice} value={voice}>
+                          {voice}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      className="ghost-btn"
+                      onClick={() =>
+                        speakNow({
+                          id: "preview-hermit",
+                          speaker: "hermit",
+                          speakerName: "The Hermit",
+                          text: "Forty years by these stones, and travelers still ask the wrong questions.",
+                        })
+                      }
+                      type="button"
+                    >
+                      Test
+                    </button>
+                  </div>
+                </div>
+              </>
+            )}
           </div>
 
           <div className="hud-card">
@@ -848,7 +1028,9 @@ export function App() {
                 <div>
                   <dt>Speech TTS</dt>
                   <dd>
-                    <code>{config.speech.model}</code>
+                    <code>
+                      {effectiveSpeechEnabled ? config.speech.model : "muted"}
+                    </code>
                     <span className="provider-tag">ollama</span>
                   </dd>
                 </div>
