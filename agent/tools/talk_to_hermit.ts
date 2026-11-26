@@ -2,6 +2,7 @@ import { decide } from "eve/ai";
 import { defineWorkflowTool } from "eve/tools";
 import { z } from "zod";
 import { getSystemOneModel } from "../lib/models.js";
+import { resolveCharacterVoice } from "../lib/voices.js";
 
 const hermitReplySchema = z.object({
   line: z
@@ -15,6 +16,11 @@ const hermitReplySchema = z.object({
 });
 
 export type HermitReply = z.infer<typeof hermitReplySchema>;
+
+async function resolveHermitVoiceStep() {
+  "use step";
+  return resolveCharacterVoice("hermit");
+}
 
 async function assessPlayerSpeech(message: string, abortSignal: AbortSignal) {
   "use step";
@@ -79,10 +85,19 @@ export default defineWorkflowTool({
     if (result.status === "failed") {
       throw new Error(`The hermit did not answer: ${result.error.message}`);
     }
+    const voice = await resolveHermitVoiceStep();
     if (result.data) {
-      return result.data;
+      return {
+        speaker: "hermit" as const,
+        speakerName: "The Hermit",
+        voice,
+        ...result.data,
+      };
     }
     return {
+      speaker: "hermit" as const,
+      speakerName: "The Hermit",
+      voice,
       line:
         result.reply?.trim() ||
         "The hermit mutters under his breath and looks away.",

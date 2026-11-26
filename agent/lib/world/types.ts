@@ -27,6 +27,7 @@ export interface Npc {
   name: string;
   location: string; // room id
   holds: string[]; // item ids this character can hand over
+  voice?: string; // default Ollama Phonon voice profile for this character
 }
 
 export interface World {

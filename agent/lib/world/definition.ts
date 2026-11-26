@@ -60,6 +60,7 @@ export const world: World = {
       name: "the hermit",
       location: "clearing",
       holds: ["rusty_key"],
+      voice: "Old Mortlake",
     },
   },
   flags: { potion_drunk: false },
