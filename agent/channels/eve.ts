@@ -2,6 +2,7 @@ import { localDev, placeholderAuth, vercelOidc } from "eve/channels/auth";
 import { eveChannel } from "eve/channels/eve";
 
 export default eveChannel({
+  cors: true,
   auth: [
     // Open on localhost for `eve dev` and the REPL; ignored in production.
     localDev(),
