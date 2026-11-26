@@ -10,8 +10,14 @@ import {
   useState,
 } from "react";
 import { AdventureCanvas } from "./AdventureCanvas.js";
+import { SettingsModal } from "./SettingsModal.js";
 import type { SceneWorldState } from "./scene/AdventureScene.js";
 import type { RoomId } from "./scene/rooms.js";
+import {
+  type AdventureSettings,
+  loadSettings,
+  saveSettings,
+} from "./settings.js";
 import type {
   AdventureConfig,
   HermitToolOutput,
@@ -20,7 +26,6 @@ import type {
 import { useSpeechQueue } from "./useSpeechQueue.js";
 
 const STORAGE_KEY = "eve-adventure.session.v1";
-const SPEECH_PREF_KEY = "eve-adventure.speech-enabled.v1";
 
 interface SavedSession {
   events?: readonly SessionStreamEvent[];
@@ -55,16 +60,6 @@ function loadSavedSession(): SavedSession {
     return JSON.parse(raw) as SavedSession;
   } catch {
     return {};
-  }
-}
-
-function loadSpeechEnabledPref(): boolean {
-  try {
-    const raw = localStorage.getItem(SPEECH_PREF_KEY);
-    if (raw === null) return true;
-    return raw !== "false";
-  } catch {
-    return true;
   }
 }
 
@@ -193,7 +188,6 @@ function deriveWorldHud(messages: readonly EveMessage[]): DerivedWorldHud {
     }
   }
 
-  // Prefer deterministic WorldStateSnapshot when returned by tools
   if (latestSnapshot) {
     roomId = normalizeRoomId(latestSnapshot.location);
     roomName = ROOM_DISPLAY_NAMES[roomId];
@@ -276,21 +270,24 @@ const QUICK_ACTIONS = [
 export function App() {
   const [saved] = useState<SavedSession>(() => loadSavedSession());
   const [config, setConfig] = useState<AdventureConfig | null>(null);
+  const [settings, setSettings] = useState<AdventureSettings>(() =>
+    loadSettings(),
+  );
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [input, setInput] = useState("");
-  const [speechEnabled, setSpeechEnabled] = useState<boolean>(() =>
-    loadSpeechEnabledPref(),
-  );
-  const [autoSpeak, setAutoSpeak] = useState(true);
-  const [voiceOverrides, setVoiceOverrides] = useState<Record<string, string>>(
-    {},
-  );
   const spokenIdsRef = useRef<Set<string>>(new Set());
   const feedEndRef = useRef<HTMLDivElement | null>(null);
 
-  const speech = useSpeechQueue(voiceOverrides);
-  const serverSpeechAllowed = config ? config.speech.enabled : true;
-  const effectiveSpeechEnabled = speechEnabled && serverSpeechAllowed;
+  const serverOllamaSpeechEnabled = config ? config.speech.enabled : true;
+  const speech = useSpeechQueue(settings, serverOllamaSpeechEnabled);
+  const speechIsOn = settings.speechEngine !== "off";
 
+  const updateSettings = useCallback((next: AdventureSettings) => {
+    setSettings(next);
+    saveSettings(next);
+  }, []);
+
+  // Load server config & seed default Ollama voices if user hasn't customized them
   useEffect(() => {
     let active = true;
     fetch("/eve/v1/adventure/config")
@@ -298,11 +295,20 @@ export function App() {
       .then((data: AdventureConfig | null) => {
         if (!active || !data) return;
         setConfig(data);
-        const defaults: Record<string, string> = {};
-        for (const char of data.speech.characters) {
-          defaults[char.id] = char.voice;
-        }
-        setVoiceOverrides((prev) => ({ ...defaults, ...prev }));
+        const narratorDefault = data.speech.characters.find(
+          (c) => c.id === "narrator",
+        )?.voice;
+        const hermitDefault = data.speech.characters.find(
+          (c) => c.id === "hermit",
+        )?.voice;
+        setSettings((prev) => ({
+          ...prev,
+          ollamaVoices: {
+            narrator:
+              prev.ollamaVoices.narrator || narratorDefault || "Master Aldric",
+            hermit: prev.ollamaVoices.hermit || hermitDefault || "Old Mortlake",
+          },
+        }));
       })
       .catch(() => {
         // Non-fatal: UI still functions with fallback labels.
@@ -312,20 +318,17 @@ export function App() {
     };
   }, []);
 
-  const toggleSpeechEnabled = useCallback(() => {
-    setSpeechEnabled((prev) => {
-      const next = !prev;
-      try {
-        localStorage.setItem(SPEECH_PREF_KEY, String(next));
-      } catch {
-        // Ignore storage errors.
-      }
-      if (!next) {
-        speech.stop();
-      }
-      return next;
-    });
-  }, [speech]);
+  const cycleQuickMute = useCallback(() => {
+    if (settings.speechEngine === "off") {
+      updateSettings({
+        ...settings,
+        speechEngine: serverOllamaSpeechEnabled ? "ollama" : "browser",
+      });
+    } else {
+      speech.stop();
+      updateSettings({ ...settings, speechEngine: "off" });
+    }
+  }, [serverOllamaSpeechEnabled, settings, speech, updateSettings]);
 
   const agent = useEveAgent({
     initialEvents: saved.events ?? [],
@@ -334,7 +337,6 @@ export function App() {
     prewarm: true,
   });
 
-  // Persist session & events for seamless page reloads.
   useEffect(() => {
     try {
       localStorage.setItem(
@@ -346,7 +348,6 @@ export function App() {
     }
   }, [agent.events, agent.session]);
 
-  // Mark restored historical messages as already spoken on initial load.
   useEffect(() => {
     if (
       saved.events &&
@@ -362,10 +363,9 @@ export function App() {
     }
   }, [agent.messages, saved.events]);
 
-  // Auto-speak completed character lines and Dungeon Master narration when speech is enabled.
+  // Auto-speak completed character lines and Dungeon Master narration when enabled.
   useEffect(() => {
-    if (!effectiveSpeechEnabled || !autoSpeak || agent.status !== "idle")
-      return;
+    if (!speechIsOn || !settings.autoSpeak || agent.status !== "idle") return;
     const queue: SpeechRequestItem[] = [];
 
     for (const msg of agent.messages) {
@@ -413,12 +413,11 @@ export function App() {
   }, [
     agent.messages,
     agent.status,
-    autoSpeak,
-    effectiveSpeechEnabled,
+    settings.autoSpeak,
     speech.enqueue,
+    speechIsOn,
   ]);
 
-  // Auto-scroll chronicle smoothly on new messages.
   const messageCount = agent.messages.length;
   useEffect(() => {
     if (messageCount === 0 && agent.status === "idle") return;
@@ -435,10 +434,10 @@ export function App() {
   );
   const sceneSpeechState = useMemo(
     () => ({
-      activeSpeaker: effectiveSpeechEnabled ? speech.activeSpeaker : null,
-      isPlaying: effectiveSpeechEnabled && speech.isPlaying,
+      activeSpeaker: speechIsOn ? speech.activeSpeaker : null,
+      isPlaying: speechIsOn && speech.isPlaying,
     }),
-    [effectiveSpeechEnabled, speech.activeSpeaker, speech.isPlaying],
+    [speechIsOn, speech.activeSpeaker, speech.isPlaying],
   );
 
   const pendingApprovals = useMemo(
@@ -483,21 +482,22 @@ export function App() {
     agent.newSession();
   };
 
-  const speakNow = (item: SpeechRequestItem) => {
-    if (!effectiveSpeechEnabled) return;
-    if (
-      speech.activeItemId === item.id &&
-      (speech.isPlaying || speech.isLoading)
-    ) {
-      speech.stop();
-      return;
-    }
-    speech.enqueue([item], { replace: true });
-  };
+  const speakNow = useCallback(
+    (item: SpeechRequestItem) => {
+      if (settings.speechEngine === "off") return;
+      if (
+        speech.activeItemId === item.id &&
+        (speech.isPlaying || speech.isLoading)
+      ) {
+        speech.stop();
+        return;
+      }
+      speech.enqueue([item], { replace: true });
+    },
+    [settings.speechEngine, speech],
+  );
 
-  const narratorVoice = voiceOverrides.narrator ?? "Master Aldric";
-  const hermitVoice = voiceOverrides.hermit ?? "Old Mortlake";
-  const availableVoices = config?.speech.availableVoices ?? [
+  const availablePhononVoices = config?.speech.availableVoices ?? [
     "Master Aldric",
     "Old Mortlake",
     "Morwenna of the Deep",
@@ -506,6 +506,22 @@ export function App() {
     "Freya",
     "Zoey",
   ];
+
+  const activeVoiceLabel = (speaker: "narrator" | "hermit"): string => {
+    if (settings.speechEngine === "off") return "Speech disabled";
+    if (settings.speechEngine === "browser") {
+      const configured = settings.browserVoices[speaker].voiceName;
+      return `Web Speech · ${configured || "Auto"}`;
+    }
+    return `Phonon · ${settings.ollamaVoices[speaker]}`;
+  };
+
+  const speechStatusButtonLabel =
+    settings.speechEngine === "off"
+      ? "Speech: OFF"
+      : settings.speechEngine === "browser"
+        ? "Speech: Web API"
+        : "Speech: Phonon";
 
   const renderToolPart = (part: EveToolPart) => {
     if (
@@ -525,13 +541,11 @@ export function App() {
                   {output.speakerName ?? "The Hermit"}
                 </div>
                 <div className="speaker-voice">
-                  {effectiveSpeechEnabled
-                    ? `Voice: ${hermitVoice}`
-                    : "Speech muted"}
+                  {activeVoiceLabel("hermit")}
                 </div>
               </div>
             </div>
-            {effectiveSpeechEnabled ? (
+            {speechIsOn ? (
               <button
                 className={`voice-btn ${isActive ? "active" : ""}`}
                 onClick={() =>
@@ -565,6 +579,8 @@ export function App() {
       );
     }
 
+    if (!settings.showToolChips) return null;
+
     const facts = extractFacts(part.output);
     return (
       <details className={`tool-chip state-${part.state}`} key={part.callId}>
@@ -586,12 +602,13 @@ export function App() {
           <div>
             <h1>Eve Adventure</h1>
             <p className="subtitle">
-              Interactive WebGPU 3D Dungeon · eve 1.5 + System 1 + Ollama Phonon
+              Interactive WebGPU 3D Dungeon · eve 1.5 + System 1 + Phonon / Web
+              Speech
             </p>
           </div>
         </div>
         <div className="topbar-actions">
-          {effectiveSpeechEnabled && speech.activeSpeaker ? (
+          {speechIsOn && speech.activeSpeaker ? (
             <div className="now-speaking">
               <span className="eq-bars" aria-hidden="true">
                 <i />
@@ -607,17 +624,19 @@ export function App() {
             </div>
           ) : null}
           <button
-            className={`toggle-btn ${effectiveSpeechEnabled ? "on" : "muted-toggle"}`}
-            disabled={!serverSpeechAllowed}
-            onClick={toggleSpeechEnabled}
-            title={
-              serverSpeechAllowed
-                ? "Toggle all speech synthesis on or off"
-                : "Disabled on server via SPEECH_ENABLED=false"
-            }
+            className={`toggle-btn ${speechIsOn ? "on" : "muted-toggle"}`}
+            onClick={cycleQuickMute}
+            title="Click to mute/unmute speech; open Settings to switch engines"
             type="button"
           >
-            Speech: {effectiveSpeechEnabled ? "ON" : "OFF"}
+            {speechStatusButtonLabel}
+          </button>
+          <button
+            className="secondary-btn"
+            onClick={() => setSettingsOpen(true)}
+            type="button"
+          >
+            Settings
           </button>
           <button
             className="ghost-btn"
@@ -632,13 +651,17 @@ export function App() {
 
       <main className="layout">
         <section className="main-stage">
-          <AdventureCanvas
-            disabled={isResuming}
-            onAction={sendCommand}
-            roomName={worldHud.roomName}
-            speechState={sceneSpeechState}
-            worldState={worldHud.sceneState}
-          />
+          {settings.show3dScene ? (
+            <AdventureCanvas
+              animationsEnabled={settings.animationsEnabled}
+              disabled={isResuming}
+              forceWebGL={settings.rendererPreference === "webgl2"}
+              onAction={sendCommand}
+              roomName={worldHud.roomName}
+              speechState={sceneSpeechState}
+              worldState={worldHud.sceneState}
+            />
+          ) : null}
 
           <div className="chronicle">
             <div className="feed">
@@ -714,13 +737,11 @@ export function App() {
                             <div>
                               <div className="speaker-name">Dungeon Master</div>
                               <div className="speaker-voice">
-                                {effectiveSpeechEnabled
-                                  ? `Voice: ${narratorVoice}`
-                                  : "Speech muted"}
+                                {activeVoiceLabel("narrator")}
                               </div>
                             </div>
                           </div>
-                          {effectiveSpeechEnabled ? (
+                          {speechIsOn ? (
                             <button
                               className={`voice-btn ${isSpeakingDm ? "active" : ""}`}
                               onClick={() =>
@@ -791,7 +812,7 @@ export function App() {
                 <div className="error-banner">{agent.error.message}</div>
               ) : null}
 
-              {effectiveSpeechEnabled && speech.error ? (
+              {speechIsOn && speech.error ? (
                 <div className="error-banner subtle">
                   Speech: {speech.error}
                 </div>
@@ -892,97 +913,39 @@ export function App() {
 
           <div className="hud-card">
             <div className="hud-card-header">
-              <h3>Character Voices (Phonon)</h3>
-              {effectiveSpeechEnabled ? (
-                <button
-                  className={`mini-toggle ${autoSpeak ? "on" : ""}`}
-                  onClick={() => setAutoSpeak((v) => !v)}
-                  type="button"
-                >
-                  Auto: {autoSpeak ? "ON" : "OFF"}
-                </button>
-              ) : null}
+              <h3>Voice Studio</h3>
+              <button
+                className="mini-toggle"
+                onClick={() => setSettingsOpen(true)}
+                type="button"
+              >
+                Configure
+              </button>
             </div>
-            {!effectiveSpeechEnabled ? (
-              <p className="muted">
-                {serverSpeechAllowed
-                  ? "Speech is muted. Click Speech: OFF in the top bar to enable voices."
-                  : "Speech is disabled on the server (SPEECH_ENABLED=false in .env)."}
-              </p>
-            ) : (
-              <>
-                <div className="voice-row">
-                  <label htmlFor="voice-narrator">Dungeon Master</label>
-                  <div className="voice-controls">
-                    <select
-                      id="voice-narrator"
-                      onChange={(e) =>
-                        setVoiceOverrides((prev) => ({
-                          ...prev,
-                          narrator: e.target.value,
-                        }))
-                      }
-                      value={narratorVoice}
-                    >
-                      {availableVoices.map((voice) => (
-                        <option key={voice} value={voice}>
-                          {voice}
-                        </option>
-                      ))}
-                    </select>
-                    <button
-                      className="ghost-btn"
-                      onClick={() =>
-                        speakNow({
-                          id: "preview-narrator",
-                          speaker: "narrator",
-                          speakerName: "Dungeon Master",
-                          text: "Birch trees lean over damp stones. A quiet cottage waits to the east.",
-                        })
-                      }
-                      type="button"
-                    >
-                      Test
-                    </button>
-                  </div>
-                </div>
-                <div className="voice-row">
-                  <label htmlFor="voice-hermit">The Hermit</label>
-                  <div className="voice-controls">
-                    <select
-                      id="voice-hermit"
-                      onChange={(e) =>
-                        setVoiceOverrides((prev) => ({
-                          ...prev,
-                          hermit: e.target.value,
-                        }))
-                      }
-                      value={hermitVoice}
-                    >
-                      {availableVoices.map((voice) => (
-                        <option key={voice} value={voice}>
-                          {voice}
-                        </option>
-                      ))}
-                    </select>
-                    <button
-                      className="ghost-btn"
-                      onClick={() =>
-                        speakNow({
-                          id: "preview-hermit",
-                          speaker: "hermit",
-                          speakerName: "The Hermit",
-                          text: "Forty years by these stones, and travelers still ask the wrong questions.",
-                        })
-                      }
-                      type="button"
-                    >
-                      Test
-                    </button>
-                  </div>
-                </div>
-              </>
-            )}
+            <dl className="hud-stats">
+              <div>
+                <dt>Engine</dt>
+                <dd>
+                  {settings.speechEngine === "off"
+                    ? "Disabled"
+                    : settings.speechEngine === "browser"
+                      ? "Web Speech API"
+                      : "Ollama Phonon"}
+                </dd>
+              </div>
+              <div>
+                <dt>Dungeon Master</dt>
+                <dd>{activeVoiceLabel("narrator")}</dd>
+              </div>
+              <div>
+                <dt>The Hermit</dt>
+                <dd>{activeVoiceLabel("hermit")}</dd>
+              </div>
+              <div>
+                <dt>Auto-Speak</dt>
+                <dd>{speechIsOn && settings.autoSpeak ? "ON" : "OFF"}</dd>
+              </div>
+            </dl>
           </div>
 
           <div className="hud-card">
@@ -1025,15 +988,6 @@ export function App() {
                     </span>
                   </dd>
                 </div>
-                <div>
-                  <dt>Speech TTS</dt>
-                  <dd>
-                    <code>
-                      {effectiveSpeechEnabled ? config.speech.model : "muted"}
-                    </code>
-                    <span className="provider-tag">ollama</span>
-                  </dd>
-                </div>
               </dl>
             ) : (
               <p className="muted">Connecting to /eve/v1/adventure/config...</p>
@@ -1046,6 +1000,18 @@ export function App() {
           </div>
         </aside>
       </main>
+
+      <SettingsModal
+        availablePhononVoices={availablePhononVoices}
+        browserSpeechSupported={speech.browserSpeechSupported}
+        browserVoices={speech.browserVoices}
+        config={config}
+        onChange={updateSettings}
+        onClose={() => setSettingsOpen(false)}
+        onTestVoice={speakNow}
+        open={settingsOpen}
+        settings={settings}
+      />
     </div>
   );
 }

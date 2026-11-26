@@ -46,6 +46,7 @@ export interface HoverTooltip {
 }
 
 export interface AdventureSceneCallbacks {
+  forceWebGL?: boolean;
   onBackendReady?: (backend: "WebGPU" | "WebGL2") => void;
   onHoverChange?: (tooltip: HoverTooltip | null) => void;
   onSelectObject?: (meta: InteractiveMeta) => void;
@@ -147,6 +148,7 @@ export class AdventureScene {
   private targetCameraPos = ROOM_ATMOSPHERE.clearing.cameraPos.clone();
   private targetLookAt = ROOM_ATMOSPHERE.clearing.cameraTarget.clone();
   private transitionProgress = 1;
+  private animationsEnabled = true;
   private trapdoorAngle = 0;
   private elapsed = 0;
   private lastTime = performance.now();
@@ -210,6 +212,7 @@ export class AdventureScene {
       const renderer = new WebGPURenderer({
         antialias: true,
         powerPreference: "high-performance",
+        forceWebGL: this.callbacks.forceWebGL === true,
       });
       renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
       renderer.setSize(
@@ -374,6 +377,10 @@ export class AdventureScene {
     this.speechState = { ...next };
   }
 
+  public setAnimationsEnabled(enabled: boolean): void {
+    this.animationsEnabled = enabled;
+  }
+
   public resetCamera(): void {
     this.focusRoomCamera(this.worldState.location);
   }
@@ -411,17 +418,29 @@ export class AdventureScene {
     if (!this.renderer || this.disposed) return;
 
     const now = performance.now();
-    const dt = Math.min((now - this.lastTime) / 1000, 0.05);
+    const rawDt = Math.min((now - this.lastTime) / 1000, 0.05);
     this.lastTime = now;
+    const dt = this.animationsEnabled ? rawDt : 0;
     this.elapsed += dt;
     const t = this.elapsed;
 
     // Smooth camera transition when entering a room or resetting camera
     if (this.transitionProgress < 1 && this.controls) {
-      this.transitionProgress = Math.min(1, this.transitionProgress + dt * 2.2);
+      this.transitionProgress = Math.min(
+        1,
+        this.transitionProgress + rawDt * 2.2,
+      );
       const ease = 1 - (1 - this.transitionProgress) ** 3;
       this.camera.position.lerp(this.targetCameraPos, ease * 0.18 + 0.04);
       this.controls.target.lerp(this.targetLookAt, ease * 0.18 + 0.04);
+    }
+
+    if (!this.animationsEnabled) {
+      this.trapdoorAngle = this.worldState.trapdoorLocked ? 0 : -Math.PI * 0.58;
+      this.rooms.cottage.trapdoorPivot.rotation.x = this.trapdoorAngle;
+      this.controls?.update();
+      this.renderer.render(this.scene, this.camera);
+      return;
     }
 
     // Animate Dungeon Master Spirit Wisp (flares & spins faster when Master Aldric narrates)

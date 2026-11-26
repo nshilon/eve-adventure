@@ -11,6 +11,8 @@ interface AdventureCanvasProps {
   worldState: SceneWorldState;
   roomName: string;
   speechState: SceneSpeechState;
+  animationsEnabled: boolean;
+  forceWebGL: boolean;
   disabled?: boolean;
   onAction: (command: string) => void;
 }
@@ -19,6 +21,8 @@ export function AdventureCanvas({
   worldState,
   roomName,
   speechState,
+  animationsEnabled,
+  forceWebGL,
   disabled = false,
   onAction,
 }: AdventureCanvasProps) {
@@ -28,6 +32,12 @@ export function AdventureCanvas({
   onActionRef.current = onAction;
   const disabledRef = useRef(disabled);
   disabledRef.current = disabled;
+  const initialWorldRef = useRef(worldState);
+  initialWorldRef.current = worldState;
+  const initialSpeechRef = useRef(speechState);
+  initialSpeechRef.current = speechState;
+  const initialAnimRef = useRef(animationsEnabled);
+  initialAnimRef.current = animationsEnabled;
 
   const [backend, setBackend] = useState<"WebGPU" | "WebGL2" | "Init">("Init");
   const [tooltip, setTooltip] = useState<HoverTooltip | null>(null);
@@ -37,8 +47,10 @@ export function AdventureCanvas({
   useEffect(() => {
     const mount = mountRef.current;
     if (!mount) return;
+    setBackend("Init");
 
     const controller = new AdventureScene(mount, {
+      forceWebGL,
       onBackendReady: (activeBackend) => {
         setBackend(activeBackend);
         setRenderError(null);
@@ -55,13 +67,16 @@ export function AdventureCanvas({
         setRenderError(msg);
       },
     });
+    controller.syncWorldState(initialWorldRef.current);
+    controller.syncSpeechState(initialSpeechRef.current);
+    controller.setAnimationsEnabled(initialAnimRef.current);
     sceneRef.current = controller;
 
     return () => {
       controller.dispose();
       sceneRef.current = null;
     };
-  }, []);
+  }, [forceWebGL]);
 
   useEffect(() => {
     sceneRef.current?.syncWorldState(worldState);
@@ -70,6 +85,10 @@ export function AdventureCanvas({
   useEffect(() => {
     sceneRef.current?.syncSpeechState(speechState);
   }, [speechState]);
+
+  useEffect(() => {
+    sceneRef.current?.setAnimationsEnabled(animationsEnabled);
+  }, [animationsEnabled]);
 
   return (
     <div className={`stage-shell ${expanded ? "expanded" : ""}`}>
@@ -86,6 +105,9 @@ export function AdventureCanvas({
           </span>
           {worldState.potionDrunk ? (
             <span className="status-aura-pill">Warmth Aura</span>
+          ) : null}
+          {!animationsEnabled ? (
+            <span className="backend-pill">Static</span>
           ) : null}
         </div>
         <div className="stage-controls">
