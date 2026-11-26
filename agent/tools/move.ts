@@ -15,8 +15,12 @@ export default defineTool({
     if (result.ok) {
       applyState(result.state);
       const lookResult = look(world, result.state);
-      return { ok: true, facts: `${result.facts}\n${lookResult.facts}` };
+      return {
+        ok: true,
+        facts: `${result.facts}\n${lookResult.facts}`,
+        state: result.state,
+      };
     }
-    return { ok: result.ok, facts: result.facts };
+    return { ok: result.ok, facts: result.facts, state: result.state };
   },
 });

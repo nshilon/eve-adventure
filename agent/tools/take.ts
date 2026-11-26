@@ -18,6 +18,6 @@ export default defineTool({
     const itemId = resolveItemId(world, item) ?? item;
     const result = take(world, getState(), itemId);
     if (result.ok) applyState(result.state);
-    return { ok: result.ok, facts: result.facts };
+    return { ok: result.ok, facts: result.facts, state: result.state };
   },
 });

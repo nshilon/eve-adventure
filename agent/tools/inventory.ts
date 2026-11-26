@@ -10,6 +10,6 @@ export default defineTool({
   inputSchema: z.object({}),
   async execute() {
     const result = inventory(world, getState());
-    return { ok: result.ok, facts: result.facts };
+    return { ok: result.ok, facts: result.facts, state: result.state };
   },
 });

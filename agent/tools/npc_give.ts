@@ -14,6 +14,6 @@ export default defineTool({
   async execute({ npc, item }) {
     const result = npcGive(world, getState(), npc, item);
     if (result.ok) applyState(result.state);
-    return { ok: result.ok, facts: result.facts };
+    return { ok: result.ok, facts: result.facts, state: result.state };
   },
 });

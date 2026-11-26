@@ -13,6 +13,6 @@ export default defineTool({
   async execute({ door }) {
     const result = unlock(world, getState(), door);
     if (result.ok) applyState(result.state);
-    return { ok: result.ok, facts: result.facts };
+    return { ok: result.ok, facts: result.facts, state: result.state };
   },
 });

@@ -63,6 +63,7 @@ A voiced text adventure game built with **[eve 1.5](https://github.com/vercel/ev
 
 - **[Bun](https://bun.sh)** (`1.4+`) and **Node.js 24+**
 - **Local mode (`MODEL_PROVIDER=ollama`)**: [Ollama](https://ollama.com) `0.40.9+` with models pulled:
+
   ```bash
   ollama pull nimble:latest
   ollama pull gemma4:e4b-mlx
@@ -99,14 +100,14 @@ bun run dev
 
 ## Scripts
 
-| Command | Description |
-| --- | --- |
-| `bun run web` | Launch Vite + `eveVite()` voiced Web Channel UI |
-| `bun run web:build` | Build production Web Channel bundle |
-| `bun run dev` | Start eve dev server with native terminal TUI |
-| `bun run build` | Build standalone eve agent output |
-| `bun run start` | Start built eve production server |
-| `bun test` | Run Bun unit tests |
+| Command             | Description                                          |
+| ------------------- | ---------------------------------------------------- |
+| `bun run web`       | Launch Vite + `eveVite()` voiced Web Channel UI      |
+| `bun run web:build` | Build production Web Channel bundle                  |
+| `bun run dev`       | Start eve dev server with native terminal TUI        |
+| `bun run build`     | Build standalone eve agent output                    |
+| `bun run start`     | Start built eve production server                    |
+| `bun test`          | Run Bun unit tests                                   |
 | `bun run typecheck` | Run TypeScript (`tsgo`) across agent, web, and tests |
-| `bun run lint` | Run Biome linter & formatter check |
-| `bun run lint:fix` | Auto-fix formatting and lint issues with Biome |
+| `bun run lint`      | Run Biome linter & formatter check                   |
+| `bun run lint:fix`  | Auto-fix formatting and lint issues with Biome       |
