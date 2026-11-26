@@ -1,5 +1,7 @@
+import { decide } from "eve/ai";
 import { defineWorkflowTool } from "eve/tools";
 import { z } from "zod";
+import { getSystemOneModel } from "../lib/models.js";
 
 const hermitReplySchema = z.object({
   line: z
@@ -14,6 +16,44 @@ const hermitReplySchema = z.object({
 
 export type HermitReply = z.infer<typeof hermitReplySchema>;
 
+async function assessPlayerSpeech(message: string, abortSignal: AbortSignal) {
+  "use step";
+  try {
+    const decision = await decide({
+      model: getSystemOneModel(),
+      signal: abortSignal,
+      state: { playerMessage: message },
+      questions: {
+        asksAboutSecret: {
+          type: "boolean",
+          instructions:
+            "Did the player ask plainly about the cottage, the cellar, the trapdoor, or a key?",
+          criteria: {
+            true: "Player explicitly asks about the cottage, cellar, trapdoor, or key",
+            false:
+              "Player is greeting, chatting, or asking about unrelated topics",
+          },
+        },
+        tone: {
+          type: "choice",
+          instructions: "Classify the player's tone toward the hermit.",
+          criteria: {
+            polite: "Friendly, courteous, or respectful",
+            curious: "Inquisitive, direct, or investigative",
+            demanding: "Impatient, pushy, or confrontational",
+          },
+        },
+      },
+    });
+    return {
+      asksAboutSecret: decision.answers.asksAboutSecret.probability >= 0.5,
+      tone: decision.answers.tone.choice,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export default defineWorkflowTool({
   description:
     "Speak to the hermit when look reports he is present. Pass along exactly what the player said. Returns his spoken line, any item he offers, and an optional hint.",
@@ -25,7 +65,13 @@ export default defineWorkflowTool({
   }),
   async execute({ message }, ctx) {
     "use workflow";
-    const response = await ctx.agent("hermit").send(message, {
+    // Quick System 1 pre-classification (runs in a durable step) to guide character consistency.
+    const assessment = await assessPlayerSpeech(message, ctx.abortSignal);
+    const promptForHermit = assessment
+      ? `Player says: "${message}"\n\n[Quick instinct — tone: ${assessment.tone}; asked about cottage/cellar/trapdoor/key: ${assessment.asksAboutSecret ? "yes" : "no"}]`
+      : message;
+
+    const response = await ctx.agent("hermit").send(promptForHermit, {
       outputSchema: hermitReplySchema,
       signal: ctx.abortSignal,
     });

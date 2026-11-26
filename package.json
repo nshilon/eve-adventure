@@ -16,6 +16,8 @@
     "format": "biome format --write ."
   },
   "dependencies": {
+    "@ai-sdk/google": "^4.0.128",
+    "@ai-sdk/openai-compatible": "^3.0.96",
     "@vercel/connect": "^2.9.6",
     "ai": "^7.0.183",
     "eve": "^1.5.0",
